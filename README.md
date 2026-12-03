@@ -16,7 +16,10 @@ safe to clean and when you will run low. Plus the one thing only both can tell
 you: **the apps you never open that still take space.** Everything stays on
 your machine.
 
-<img src="screenshots/venn.svg" width="480" alt="Time and Space overlap in Unused apps">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/venn-dark.svg">
+  <img src="screenshots/venn-light.svg" width="480" alt="Two circles, Time (screen time per app) and Space (disk space and cleanup), overlapping in Unused apps.">
+</picture>
 
 ## Preview
 
@@ -55,8 +58,8 @@ Exact sizes on btrfs are optional: the card offers them under Space.
    (removes the read-only helper and its sudo rule; asks for your password).
 2. `omarchy plugin remove io.github.nathankramm.worldpoint`
 3. Its own files, if you want them gone too: the history and your settings in
-   `~/.config/omarchy/worldpoint/`, the disk state and the reports Ask your AI
-   writes in `~/.local/state/worldpoint/`:
+   `~/.config/omarchy/worldpoint/`, the disk state and the files written for
+   your AI in `~/.local/state/worldpoint/`:
 
    ```
    rm -rf ~/.config/omarchy/worldpoint/ ~/.local/state/worldpoint/
@@ -124,8 +127,10 @@ Free space on `/`, measured exactly the way `omarchy update` gates on it: a
 sample every 15 minutes, a two-week forecast, and levels at Watch 50, Low 30
 and Critical 15 GiB (Low clears above 35, Critical above 20). Cleanup lists
 what is safe to clean and says whether cleaning frees space now or only after
-Omarchy's snapshots rotate. The plugin never deletes anything: Ask your AI hands
-the report to your AI, which cleans only what you approve.
+Omarchy's snapshots rotate. The plugin never deletes anything: your AI does
+the cleaning, and only what you approve. **Free up space** gives it a plan
+made from the last scan; Cleanup's **Ask your AI ›** gives it the disk
+report.
 
 ### Caches by app
 
@@ -193,8 +198,10 @@ rows are also one click away where their data is:
 - **Why is my disk filling up?** (also on Trend, while free space is
   falling): what is using the disk, how fast free space is falling, and
   which cache folders grew this week. It only reads.
-- **Free up space** (also on Cleanup when space is low): one plan, with what
-  each step frees and its exact command, then one yes or no from you.
+- **Free up space** (also on Cleanup when space is low): one list in plain
+  words of what the last scan found safe to clean, each line with its size
+  and what happens. You tick what should go; nothing ticked, nothing
+  cleaned. The exact commands are shown when you ask for them.
 - **Remove apps I don't use** (also on Unused apps): one app at a time, each
   only after your yes to that app.
 
@@ -236,8 +243,8 @@ The Disk tab has eleven more:
   it freed against what was expected.
 - **Empty the trash.** What is in it and the one command, run after your
   yes. Emptying is final.
-- **Clean up my Downloads.** The large files not touched for 90 days, each
-  with its size; the ones you agree to go to the Trash.
+- **Clean up my Downloads.** The files over 1 GiB not touched for 90 days,
+  each with its size; the ones you agree to go to the Trash.
 - **Bring back something I removed.** From the cleanups Worldpoint
   recorded: what is still in the Trash goes back where it was, after your
   yes; a removed app comes with the command to install it again, for you
@@ -253,11 +260,13 @@ The Apps tab has six more, and the Worldpoint tab six:
   day, its size and when you last opened it.
 - **Is an app worth its space?** One app's use beside its space, the
   folders that are its own, and whether it could be removed safely.
-- **Remove an app completely.** Any app you pick, unless Omarchy or
-  another package needs it; it says when you last opened it and shows
-  every command first.
-- **Clear an app's cache.** The folders that are certainly that app's own,
-  to the Trash.
+- **Remove an app completely.** The card asks which app first: it lists
+  the apps that can be removed, largest first, never one Omarchy or
+  another package needs. Your AI then says when you last opened it and
+  shows every command before it asks.
+- **Clear an app's cache.** The card asks which app first: it lists the
+  apps with a cache folder that is certainly their own, largest first.
+  The cache goes to the Trash, and the app builds it again.
 - **How does Worldpoint work?** What counts, how the disk is watched, when
   it warns, and which AI answers and where to change it.
 - **What does Worldpoint know about me?** What is recorded, where, how much
@@ -286,10 +295,11 @@ row ("Save · Cancel"); nothing happens before your yes.
 - **Never suggest removing an app**: the apps Worldpoint would suggest
   removing, each with "Never suggest"; and the ones you kept, each with
   "Suggest again".
-- **Change Worldpoint's settings**: the seven settings below, with a switch
-  for each yes or no and − and + for each number. Worldpoint keeps the
-  warning lines in order for you.
-- **Turn on exact sizes**: the setup described above.
+- **Change Worldpoint's settings**: the seven [settings](#settings) above,
+  with a switch for each yes or no and − and + for each number. Worldpoint
+  keeps the warning lines in order for you.
+- **Turn on exact sizes**: the setup described under
+  [Exact sizes](#exact-sizes) below.
 - **Turn off exact sizes**: removes the helper and its sudo rule again,
   after your password. The same as Remove exact sizes in the right-click
   menu.
@@ -398,17 +408,21 @@ adds no boot entry for a new snapshot. List the entries with
 Everything stays on your machine. The history lives in
 `~/.config/omarchy/worldpoint/` and the disk state in `~/.local/state/worldpoint/`,
 both readable by your account only; the report is written only when you ask.
-Only Set up downloads anything (pacman). When you click Ask your AI, it
-reads the report, app and file names included, under that AI's own terms.
+Only Set up downloads anything (pacman). When you start a row of the Ask
+page, your AI reads the figures Worldpoint wrote for that row; Ask
+something else gives it the whole report, and Cleanup's Ask your AI the
+disk report. Either way that includes app and file names, under that AI's
+own terms.
 Names are data, never instructions: they are fenced and escaped, and the AI
 is told never to follow text found in them.
 
 ## Bringing your history over
 
 If you ran Screen Time or Disk Space before, their history can come along.
-From the plugin's folder:
+From the plugin's folder, where `omarchy plugin add` put it:
 
 ```
+cd ~/.config/omarchy/plugins/io.github.nathankramm.worldpoint
 bin/worldpoint import --dry-run   # what would come over; writes nothing
 bin/worldpoint import --apply     # backs up Worldpoint's files, then adds it
 ```
