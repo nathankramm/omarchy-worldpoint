@@ -1,0 +1,452 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/banner-dark@2x.png">
+  <img src="screenshots/banner-light@2x.png" width="1280" alt="Worldpoint, Time &amp; Space: a light cone drawn in fine lines, future above and past below, cut by the grid of the present; an amber world line climbs the past cone to a bright point where the two meet, labelled (x, y, z, t). Beside it: &quot;Your screen time and your disk space, in one point on the bar,&quot; and Minkowski's 1908 definition of a world-point.">
+</picture>
+
+# Worldpoint: Time & Space
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/logo-dark.svg">
+  <img src="screenshots/logo-light.svg" width="72" align="right" alt="Worldpoint's mark: a light cone, two triangles meeting tip to tip like an hourglass, with a dot where they meet.">
+</picture>
+
+**Screen time and disk space for Omarchy, in one bar icon and one card.** How
+much time each app gets, hour by hour, and where the disk space went, what is
+safe to clean and when you will run low. Plus the one thing only both can tell
+you: **the apps you never open that still take space.** Everything stays on
+your machine.
+
+<img src="screenshots/venn.svg" width="480" alt="Time and Space overlap in Unused apps">
+
+## Preview
+
+**0.9.0 is a preview.** It is used every day on one Omarchy laptop, and now
+it needs more computers than one to find what that one cannot show. 1.0.0
+goes to the plugin marketplace once the preview has settled.
+
+- **What works:** screen time per app, hour by hour; free space with its
+  levels, forecast and notifications; exact sizes and safe cleanup on btrfs
+  (after a one-time setup with your password); Unused apps; and the Ask
+  page's 39 rows, each a question or a job for your AI. A job that changes
+  something asks one question first and changes nothing before your yes.
+- **Held for later:** Restore my history and Delete my history are built and
+  not switched on yet. Back up my history works today, and its file will
+  restore once Restore is on.
+- **Found a bug?** Open an issue at
+  [github.com/nathankramm/omarchy-worldpoint/issues](https://github.com/nathankramm/omarchy-worldpoint/issues):
+  what you did, what you expected and what happened. In the card, **Ask ›
+  Worldpoint › How do I send feedback?** writes a problem report to paste
+  there; it names no file, folder or app of yours.
+
+## Install
+
+```
+omarchy plugin add https://github.com/nathankramm/omarchy-worldpoint --enable
+```
+
+`--enable` puts the icon on the bar. Worldpoint can run beside the two older
+plugins it replaces; it never writes their files, and their history can come
+over later (see [Bringing your history over](#bringing-your-history-over)).
+Exact sizes on btrfs are optional: the card offers them under Space.
+
+## Uninstall
+
+1. If you set up exact sizes: right-click the bar icon → **Remove exact sizes**
+   (removes the read-only helper and its sudo rule; asks for your password).
+2. `omarchy plugin remove io.github.nathankramm.worldpoint`
+3. Its own files, if you want them gone too: the history and your settings in
+   `~/.config/omarchy/worldpoint/`, the disk state and the reports Ask your AI
+   writes in `~/.local/state/worldpoint/`:
+
+   ```
+   rm -rf ~/.config/omarchy/worldpoint/ ~/.local/state/worldpoint/
+   ```
+
+Removed the plugin first? Remove the helper and its rule with
+`sudo rm /etc/sudoers.d/worldpoint-measure /usr/local/libexec/worldpoint-measure`.
+`compsize` stays installed; `sudo pacman -Rs compsize` if nothing else uses it.
+Reports you saved stay in `~/Documents` (`worldpoint-*.md`).
+
+## The name
+
+A *world-point* (Minkowski's *Weltpunkt*) is a point of space at a point of
+time: the two read as one. Worldpoint shows how this machine's time and its
+space are used, side by side.
+
+## What it shows
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/time-day-dark.png">
+  <img src="screenshots/time-day-light.png" width="300" alt="The card's Time page, Day: today's total and the daily average, the day hour by hour, a bar of each app's share, and the apps with their times.">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/space-usage-dark.png">
+  <img src="screenshots/space-usage-light.png" width="300" alt="The card's Space page, Usage: used of the whole disk, then Home, System, /var, Swap and Snapshots with their largest folders, and what is free.">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/ask-disk-dark.png">
+  <img src="screenshots/ask-disk-light.png" width="300" alt="The card's Ask page on its Disk tab: Free up space first, then the questions, then the jobs, and Ask something else last.">
+</picture>
+
+- **The bar**: the light cone, Worldpoint's mark, always. When the disk runs
+  low a drive icon appears beside it with the free space, yellow at Low and
+  red at Critical.
+- **Hover**: today's screen time (the total, a bar of shares, the top three
+  apps) and one quiet line about the disk ("856 GiB free · steady").
+- **Click**: the card, with **Time · Space · Ask** at its foot. Time has
+  **Day · Week · Month · Year**; Space has **Usage · Cleanup · Trend**; Ask
+  lists what you can ask for. The card never scrolls.
+- **Right-click**: **Ask · Copy report · Save report**, and **Remove
+  exact sizes** while the helper is installed. Ask opens the card on its Ask
+  page. One report, with a Time section
+  and a Space section; the Time section names the command that prints its
+  exact values.
+
+### Time
+
+Per-app screen time, recorded in the background into one local file. A
+focused terminal counts as the command running inside it (`claude`, not
+`foot`); Chromium web apps count by host; a Steam game by its title. It pauses
+while the screen is locked or the screensaver is up, and across suspend; time
+while the screen is on counts, so lock the screen when you walk away with
+Stay awake on. Every average is all your history.
+
+Names come from `~/.config/omarchy/worldpoint/names.json`: rename, hide (into
+Other) or ignore (stop counting) an app by its stored key:
+
+```json
+{ "rename": { "claude": "Claude Code" }, "hide": ["bash"], "ignore": ["steam_app_123456"] }
+```
+
+### Space
+
+Free space on `/`, measured exactly the way `omarchy update` gates on it: a
+sample every 15 minutes, a two-week forecast, and levels at Watch 50, Low 30
+and Critical 15 GiB (Low clears above 35, Critical above 20). Cleanup lists
+what is safe to clean and says whether cleaning frees space now or only after
+Omarchy's snapshots rotate. The plugin never deletes anything: Ask your AI hands
+the report to your AI, which cleans only what you approve.
+
+### Caches by app
+
+Cleanup's "Caches by app" lists each cache folder with the app it belongs to
+and when you last opened that app, largest first or least used first. A cache
+comes back as its app runs; one whose app you no longer open does not. After
+a week of scans a third order, "Grown", shows what grew this week beside how
+much its app was used: two facts side by side, neither given as the cause of
+the other.
+
+### Unused apps
+
+Cleanup has one more row, **Unused apps**, with how many there are and what
+they take ("3 · 2.1 GiB", or "none yet"). Apps show up there when you haven't
+opened them in 30 days of use: days on which the computer was used at all,
+counted from the day the app was installed or Worldpoint began counting,
+whichever is later. The page lists each with its reason ("Never opened") and
+its size, with a **Keep** button (a kept app never comes back). "Remove apps I don't use ›" goes through them with
+your AI, one app at a time, and only after your yes. It judges launchers
+only, and only where screen time could have seen them: a command-line tool,
+a service, a terminal program or an agent is never called unused. The list is
+cautious on purpose: an app you opened even once since Worldpoint began
+counting is never on it.
+
+## Settings
+
+The widget's settings (Omarchy's bar settings for this widget):
+
+- **Watch / Low / Critical below (GiB)**: the three lines, 50 · 30 · 15 by
+  default. They must fall, Watch above Low above Critical above 10 GiB (the
+  update gate, Omarchy's own line and not a setting). If they do not, the
+  card says "Level settings are out of order" and uses the default for every
+  setting but totals only until you fix them.
+- **Warn when Critical is this many days away**: the forecast's horizon, 14 by
+  default.
+- **Notifications**: every notification but read-only, which always shows.
+- **Show free GiB on the bar at Low and Critical**: the number beside the drive icon.
+- **Report for your AI: totals only**: off by default. When on, the report keeps
+  each category's total and its official commands, and names no folder or
+  file inside the categories: meant for an agent that runs in the cloud.
+
+## A page per app
+
+Click an app's name, on a Day, Week, Month or Year row or in Unused apps, and
+one page shows that app whole: its time this week and in the last 90 days,
+when it was last opened, how much its package takes, and its cache and
+settings folders. Where Worldpoint cannot be sure which app a name or a
+folder belongs to, the page says "unknown" and why. From there you can ask
+your AI to clear that app's cache, keep it, or remove it: always through
+your AI, and only after your yes.
+
+## Ask
+
+The card's third page lists what you can ask for, in four tabs: **Screen
+time · Disk · Apps · Worldpoint**. Its first line names your AI
+("Your AI: Claude Code"): the one you chose in Omarchy menu › Install ›
+AI. Each row starts its own job, with Worldpoint's figures already written
+for it; the last row, **Ask something else ›**, opens your AI with the whole
+report. The page opens on the tab for the view you were in. Four of the
+rows are also one click away where their data is:
+
+- **Where did my time go?** (also at the foot of every Time page, for the
+  day, week, month or year that page shows): which apps took the time, on
+  which days, and how the period compares with the one before. It only reads.
+- **Why is my disk filling up?** (also on Trend, while free space is
+  falling): what is using the disk, how fast free space is falling, and
+  which cache folders grew this week. It only reads.
+- **Free up space** (also on Cleanup when space is low): one plan, with what
+  each step frees and its exact command, then one yes or no from you.
+- **Remove apps I don't use** (also on Unused apps): one app at a time, each
+  only after your yes to that app.
+
+The Screen time tab has seven more for your AI:
+
+- **How long was I in each app?** Every app's time in any week or month,
+  including the ones the card folds into Other; or one app you name.
+- **Am I using my computer more or less?** Today, this week and this month
+  against their averages, in Worldpoint's own words.
+- **How do two weeks compare?** Any two weeks, or two months, side by
+  side: each one's total and its apps.
+- **When am I on my computer?** The busiest hours of the day and the
+  busiest days.
+- **How was my year?** The year's total, largest apps, each month and the
+  average per day.
+- **Why is my screen time so high?** What counts, what pauses the count,
+  and whether Stay Awake is on.
+- **Rename or hide an app.** One command, shown first, run after your yes;
+  nothing recorded changes.
+
+The Disk tab has eleven more:
+
+- **What's using my disk?** How much is used and free, and each part of the
+  disk with the largest folders inside it. It ends by offering Disktree.
+- **What do Swap and Snapshots mean?** Every row of the Usage page in plain
+  words, and which of them are yours to clear: none of the system's.
+- **What can I clear without missing it?** What could go, what each frees
+  and when, and what undoing it means. It clears nothing.
+- **When will I run out of space?** How fast free space is falling and when
+  it reaches the Critical line, as Worldpoint forecasts it.
+- **Will something fit on my disk?** A size you name against what is free,
+  keeping the 10 GiB Omarchy's updates need. It gives the room in GB and
+  in GiB, so a size from a box or a download page can be compared as it is.
+- **Why did Worldpoint warn me?** The warning showing now, the line that
+  was crossed and what Worldpoint suggests.
+- **Why didn't deleting free up space?** What is waiting in the Trash, what
+  Omarchy's rollback points hold, and what the last cleanup freed.
+- **What have I cleaned up?** Every recorded cleanup: when, what, and what
+  it freed against what was expected.
+- **Empty the trash.** What is in it and the one command, run after your
+  yes. Emptying is final.
+- **Clean up my Downloads.** The large files not touched for 90 days, each
+  with its size; the ones you agree to go to the Trash.
+- **Bring back something I removed.** From the cleanups Worldpoint
+  recorded: what is still in the Trash goes back where it was, after your
+  yes; a removed app comes with the command to install it again, for you
+  to run. It says plainly when something is gone for good.
+
+The Apps tab has six more, and the Worldpoint tab six:
+
+- **Which apps take the most space?** The apps by installed size, largest
+  first, each with its cache, its time and when you last opened it.
+- **Which apps don't I use?** The apps never opened, since when, and their
+  size.
+- **Which apps did I install lately?** The newest installs, each with its
+  day, its size and when you last opened it.
+- **Is an app worth its space?** One app's use beside its space, the
+  folders that are its own, and whether it could be removed safely.
+- **Remove an app completely.** Any app you pick, unless Omarchy or
+  another package needs it; it says when you last opened it and shows
+  every command first.
+- **Clear an app's cache.** The folders that are certainly that app's own,
+  to the Trash.
+- **How does Worldpoint work?** What counts, how the disk is watched, when
+  it warns, and which AI answers and where to change it.
+- **What does Worldpoint know about me?** What is recorded, where, how much
+  space it takes, and what leaves this computer: nothing, by itself.
+- **Is Worldpoint working?** Whether each half is recording, ending with a
+  short problem report you can send as it is. It names no file or folder.
+- **How do I send feedback?** What to say, and the short problem report to
+  paste with it.
+- **Back up my history.** One file with everything Worldpoint recorded, in
+  a folder you pick, after your yes. Nothing of Worldpoint's is changed by
+  it. Keep the file private: it holds your screen time.
+- **Remove Worldpoint completely.** The exact-sizes helper first, then the
+  plugin; what was recorded stays unless you ask.
+
+A question changes nothing and asks nothing: Worldpoint works out every
+figure and the AI quotes them. A job changes nothing before your yes, and
+after a cleanup Worldpoint itself reads free space and records what was
+freed.
+
+Five more rows Worldpoint does itself, with no AI, so they work for
+everyone. One that changes something turns into its question right in the
+row ("Save · Cancel"); nothing happens before your yes.
+
+- **Save my time as a spreadsheet**: one CSV file in Documents, a row a day
+  and a column an app, in minutes. The card says where it saved it.
+- **Never suggest removing an app**: the apps Worldpoint would suggest
+  removing, each with "Never suggest"; and the ones you kept, each with
+  "Suggest again".
+- **Change Worldpoint's settings**: the seven settings below, with a switch
+  for each yes or no and − and + for each number. Worldpoint keeps the
+  warning lines in order for you.
+- **Turn on exact sizes**: the setup described above.
+- **Turn off exact sizes**: removes the helper and its sudo rule again,
+  after your password. The same as Remove exact sizes in the right-click
+  menu.
+
+Two rows are built and not switched on yet: **Delete my history** and
+**Restore my history from a backup**. Both change what the recorder keeps,
+so they wait.
+
+More rows arrive as their jobs are built: a row shows only once it works.
+
+## The report
+
+Copy report, Save report and Ask something else all give the same one document. It
+starts with what only both halves know: each cache folder that could be
+cleared, beside the app it belongs to and when that app was last opened, so
+"what can I clear that I won't miss?" has an answer. Then disk space, then
+screen time, then Unused apps. A folder is matched to an app only by the id
+the app declares for itself; where that is not certain the report says
+"unknown", never a guess.
+
+## Protect list
+
+To keep a folder or a file out of every cleanup offer, list its full path in
+`~/.config/omarchy/worldpoint/protect.json`:
+
+```json
+{"paths": ["/home/you/Models", "/home/you/.cache/huggingface"]}
+```
+
+Nothing at, inside or around a listed path is offered: a cleanup row that
+holds one is left out whole. If the file cannot be read (a typo, a path that
+does not start with `/`), nothing at all is offered for cleanup, the report
+says so, and the card says "Your protect list can't be read" until it is
+fixed.
+
+## Exact sizes
+
+Free space, the levels, the forecast and every notification come from
+`statvfs` and are always exact. Sizes inside the disk are shown only where
+something measured them exactly; anything not measured reads "—", never a
+guess.
+
+- **ext4**: the plugin's own walk, no setup.
+- **btrfs** (Omarchy's default): compression, reflinks and snapshots make a
+  folder's size different from what deleting it frees, and only root can
+  read the true figures. Open the card and choose **Space**: it shows free
+  space, its trend and Unused apps, which need no setup, and one optional
+  line under them that opens **Set up**.
+  Set up opens Omarchy's password dialog and installs `compsize`, `btrfs-progs` and `python`, a small read-only
+  helper at `/usr/local/libexec/worldpoint-measure` and one sudo rule,
+  `/etc/sudoers.d/worldpoint-measure`, for exactly that path with no
+  arguments. The older Disk Space plugin's helper, if it is installed, keeps
+  its own path and rule.
+- **Other filesystems**: free space, the levels and the trend.
+
+**Why a scan takes longer than other disk tools.** On btrfs a file's size is not the
+space it takes: compression shrinks it, and snapshots and copies can share
+it. Tools that add up file sizes, like Disktree, finish in seconds and show
+where space goes. Worldpoint answers a different question: how much
+deleting something would really give back. The only exact way to know is to
+measure the disk with it and without it, so Worldpoint does that for every
+row. It scans once a day on its own; you wait only when you choose Scan now.
+
+**Why Disktree shows different sizes.** Disktree adds up each file's size,
+so it often shows more than Worldpoint. Compression, copies that share space
+and snapshots mean deleting frees less than that: Worldpoint measures what
+deleting would really free. After Disktree removes something, the space it
+says was gained is the true figure. Worldpoint measures only the disk Omarchy
+runs from; for another drive, open Disktree and press `v` to choose it.
+
+## Other login users
+
+With the helper, the card needs a single-user machine: if another login user
+exists (any account with a real shell), or another user's folder sits in
+`/home`, the helper measures nothing exact and the card shows only free space,
+the bar, the levels and the trend. The helper runs as root and its measuring
+tool walks folders by path; another user could swap a folder for a link while
+it walks. Refusing is the only safe answer.
+
+## Symlinked plugin folder
+
+The helper measures nothing unless your installed plugin holds a copy of it,
+and it never follows a symbolic link to find that copy. If a dotfiles tool
+such as GNU Stow links `~/.config`, `~/.config/omarchy` or the plugins folder
+into place, the card says "Exact sizes off: the plugin folder is behind a
+symlink". Keep `~/.config/omarchy/plugins` a real folder: unstow it (or have
+stow skip `plugins`), reinstall the plugin, then click Rescan.
+
+## Read-only disk
+
+If `/` or `/home` turns read-only, the kernel has usually stopped writes after
+an error. Your files are safe to read. Save open work to another drive, then
+restart. *Copy details* puts the kernel's own lines about the disk on the
+clipboard; *Ask your AI*, offered only while `/home` can still be written,
+diagnoses with read-only commands only.
+
+## /boot nearly full
+
+When `/boot` is its own partition and reaches 85 % full, limine-snapper-sync
+adds no boot entry for a new snapshot. List the entries with
+`sudo limine-snapper-list`, then remove the oldest with
+`sudo limine-snapper-remove <ID>`.
+
+## Privacy
+
+Everything stays on your machine. The history lives in
+`~/.config/omarchy/worldpoint/` and the disk state in `~/.local/state/worldpoint/`,
+both readable by your account only; the report is written only when you ask.
+Only Set up downloads anything (pacman). When you click Ask your AI, it
+reads the report, app and file names included, under that AI's own terms.
+Names are data, never instructions: they are fenced and escaped, and the AI
+is told never to follow text found in them.
+
+## Bringing your history over
+
+If you ran Screen Time or Disk Space before, their history can come along.
+From the plugin's folder:
+
+```
+bin/worldpoint import --dry-run   # what would come over; writes nothing
+bin/worldpoint import --apply     # backs up Worldpoint's files, then adds it
+```
+
+Only what is older than Worldpoint's own first day comes over, nothing
+Worldpoint already has is changed, and the old plugins' files are only read.
+Running it twice adds nothing.
+
+Worldpoint's first day is a part-day: it counted only from the moment it was
+installed, while Screen Time counted the whole day. One more command takes
+that day from Screen Time's record, whole:
+
+```
+bin/worldpoint import --fill --dry-run
+bin/worldpoint import --fill --apply
+```
+
+The day then comes from one source, never the two added, and only when
+Screen Time's record holds everything Worldpoint counted. Worldpoint's own
+history file is not written; to undo it, put the `archive` folder back from
+the backup the command names.
+
+## Limitations
+
+- Exact sizes switch off while another login user exists (see above).
+- Unused apps can only judge apps whose window screen time could see.
+- English only.
+
+## How this was built
+
+Worldpoint replaces Kanso Screen Time and Kanso Disk Space, and merges the two:
+each kept with every test and every mutant of its own. I chose the problem
+and wrote the spec; Claude Code wrote most of the code. It is checked in the
+development repository: unit tests, an independent oracle for each half that
+works every result out again with separate code, and mutation runs (one-defect
+copies of the code that must each fail a test).
+
+## License
+
+MIT, see [LICENSE](LICENSE). Screen time started as a fork of
+[ax1g/quickshell-screentime-plugin](https://github.com/ax1g/quickshell-screentime-plugin).

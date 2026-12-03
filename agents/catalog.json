@@ -1,0 +1,645 @@
+{
+ "schema": 1,
+ "about": "The Ask page's rows and the tasks behind them: the one list. python/catalog.py checks it and prints the page; bin/worldpoint task <id> reads it. A row is shown only once its task exists and passes its tests.",
+ "tabs": [
+  {
+   "id": "screen-time",
+   "text": "Screen time"
+  },
+  {
+   "id": "disk",
+   "text": "Disk"
+  },
+  {
+   "id": "apps",
+   "text": "Apps"
+  },
+  {
+   "id": "worldpoint",
+   "text": "Worldpoint"
+  }
+ ],
+ "opens_on": {
+  "time": "screen-time",
+  "space": "disk"
+ },
+ "last_row": "Ask something else",
+ "support": [
+  "disk-cleanup"
+ ],
+ "rows": [
+  {
+   "id": "where-did-my-time-go",
+   "row": "Where did my time go?",
+   "tab": "screen-time",
+   "order": 1,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "day",
+    "week",
+    "last-week",
+    "month",
+    "year"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "how-long-was-i-in-each-app",
+   "row": "How long was I in each app?",
+   "tab": "screen-time",
+   "order": 2,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "week",
+    "month",
+    "year",
+    "keys",
+    "periods"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "am-i-using-my-computer-more-or-less",
+   "row": "Am I using my computer more or less?",
+   "tab": "screen-time",
+   "order": 3,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "averages",
+    "week",
+    "last-week",
+    "month",
+    "last-month"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "why-is-my-screen-time-so-high",
+   "row": "Why is my screen time so high?",
+   "tab": "screen-time",
+   "order": 4,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "counting",
+    "day",
+    "week",
+    "averages"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "when-am-i-on-my-computer",
+   "row": "When am I on my computer?",
+   "tab": "screen-time",
+   "order": 5,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "hours week",
+    "hours month",
+    "hours year"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "how-do-two-weeks-compare",
+   "row": "How do two weeks compare?",
+   "tab": "screen-time",
+   "order": 6,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "periods",
+    "averages"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "how-was-my-year",
+   "row": "How was my year?",
+   "tab": "screen-time",
+   "order": 7,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "year",
+    "last-year",
+    "averages",
+    "hours year"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "rename-or-hide-an-app",
+   "row": "Rename or hide an app",
+   "tab": "screen-time",
+   "order": 8,
+   "kind": "act",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "keys"
+   ],
+   "needs": [],
+   "plan": "rename-or-hide-an-app",
+   "start": "figures"
+  },
+  {
+   "id": "save-my-time-as-a-spreadsheet",
+   "row": "Save my time as a spreadsheet",
+   "tab": "screen-time",
+   "order": 9,
+   "kind": "act",
+   "ai": false,
+   "shown": true,
+   "figures": [],
+   "needs": [],
+   "start": "confirm",
+   "question": "Save my time as a spreadsheet in Documents?",
+   "yes": "Save"
+  },
+  {
+   "id": "free-up-space",
+   "row": "Free up space",
+   "tab": "disk",
+   "order": 1,
+   "kind": "act",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "trend"
+   ],
+   "needs": [],
+   "plan": "free-up-space",
+   "start": "figures"
+  },
+  {
+   "id": "what-can-i-clear-without-missing-it",
+   "row": "What can I clear without missing it?",
+   "tab": "disk",
+   "order": 2,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "disk cleanable",
+    "apps caches",
+    "unused"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "whats-using-my-disk",
+   "row": "What's using my disk?",
+   "tab": "disk",
+   "order": 3,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "usage",
+    "about"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "why-did-worldpoint-warn-me",
+   "row": "Why did Worldpoint warn me?",
+   "tab": "disk",
+   "order": 4,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "warnings",
+    "trend"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "why-is-my-disk-filling-up",
+   "row": "Why is my disk filling up?",
+   "tab": "disk",
+   "order": 5,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "trend",
+    "usage",
+    "disk cleanable",
+    "apps caches"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "when-will-i-run-out-of-space",
+   "row": "When will I run out of space?",
+   "tab": "disk",
+   "order": 6,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "trend"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "will-something-fit-on-my-disk",
+   "row": "Will something fit on my disk?",
+   "tab": "disk",
+   "order": 7,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "fit"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "why-didnt-deleting-free-up-space",
+   "row": "Why didn't deleting free up space?",
+   "tab": "disk",
+   "order": 8,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "held",
+    "cleanups",
+    "about"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "what-do-swap-and-snapshots-mean",
+   "row": "What do Swap and Snapshots mean?",
+   "tab": "disk",
+   "order": 9,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "usage"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "empty-the-trash",
+   "row": "Empty the trash",
+   "tab": "disk",
+   "order": 10,
+   "kind": "act",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "held"
+   ],
+   "needs": [],
+   "plan": "empty-the-trash",
+   "start": "figures"
+  },
+  {
+   "id": "clean-up-my-downloads",
+   "row": "Clean up my Downloads",
+   "tab": "disk",
+   "order": 11,
+   "kind": "act",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "held"
+   ],
+   "needs": [],
+   "plan": "clean-up-my-downloads",
+   "start": "figures"
+  },
+  {
+   "id": "what-have-i-cleaned-up",
+   "row": "What have I cleaned up?",
+   "tab": "disk",
+   "order": 12,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "cleanups"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "bring-back-something-i-removed",
+   "row": "Bring back something I removed",
+   "tab": "disk",
+   "order": 13,
+   "kind": "act",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "cleanups"
+   ],
+   "needs": [],
+   "start": "figures",
+   "plan": "bring-back-something-i-removed"
+  },
+  {
+   "id": "which-apps-dont-i-use",
+   "row": "Which apps don't I use?",
+   "tab": "apps",
+   "order": 1,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "unused",
+    "apps use"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "which-apps-take-the-most-space",
+   "row": "Which apps take the most space?",
+   "tab": "apps",
+   "order": 2,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "apps sizes"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "is-an-app-worth-its-space",
+   "row": "Is an app worth its space?",
+   "tab": "apps",
+   "order": 3,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "apps details",
+    "unused"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "which-apps-did-i-install-lately",
+   "row": "Which apps did I install lately?",
+   "tab": "apps",
+   "order": 4,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "apps installs"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "remove-apps-i-dont-use",
+   "row": "Remove apps I don't use",
+   "tab": "apps",
+   "order": 5,
+   "kind": "act",
+   "ai": true,
+   "shown": true,
+   "figures": [],
+   "needs": [],
+   "start": "report:unused"
+  },
+  {
+   "id": "clear-an-apps-cache",
+   "row": "Clear an app's cache",
+   "tab": "apps",
+   "order": 6,
+   "kind": "act",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "apps cached"
+   ],
+   "needs": [],
+   "start": "figures",
+   "plan": "clear-an-apps-cache"
+  },
+  {
+   "id": "remove-an-app-completely",
+   "row": "Remove an app completely",
+   "tab": "apps",
+   "order": 7,
+   "kind": "act",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "apps names",
+    "unused"
+   ],
+   "needs": [],
+   "plan": "remove-an-app-completely",
+   "start": "figures"
+  },
+  {
+   "id": "never-suggest-removing-an-app",
+   "row": "Never suggest removing an app",
+   "tab": "apps",
+   "order": 8,
+   "kind": "act",
+   "ai": false,
+   "shown": true,
+   "figures": [
+    "unused"
+   ],
+   "needs": [],
+   "start": "page:apps"
+  },
+  {
+   "id": "how-does-worldpoint-work",
+   "row": "How does Worldpoint work?",
+   "tab": "worldpoint",
+   "order": 1,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "about",
+    "counting",
+    "trend"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "is-worldpoint-working",
+   "row": "Is Worldpoint working?",
+   "tab": "worldpoint",
+   "order": 2,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "health"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "what-does-worldpoint-know-about-me",
+   "row": "What does Worldpoint know about me?",
+   "tab": "worldpoint",
+   "order": 3,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "about"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "how-do-i-send-feedback",
+   "row": "How do I send feedback?",
+   "tab": "worldpoint",
+   "order": 4,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "feedback"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "change-worldpoints-settings",
+   "row": "Change Worldpoint's settings",
+   "tab": "worldpoint",
+   "order": 5,
+   "kind": "act",
+   "ai": false,
+   "shown": true,
+   "figures": [],
+   "needs": [],
+   "start": "page:settings"
+  },
+  {
+   "id": "turn-on-exact-sizes",
+   "row": "Turn on exact sizes",
+   "tab": "worldpoint",
+   "order": 6,
+   "kind": "act",
+   "ai": false,
+   "shown": true,
+   "figures": [],
+   "needs": [],
+   "start": "setup"
+  },
+  {
+   "id": "turn-off-exact-sizes",
+   "row": "Turn off exact sizes",
+   "tab": "worldpoint",
+   "order": 7,
+   "kind": "act",
+   "ai": false,
+   "shown": true,
+   "figures": [],
+   "needs": [],
+   "start": "confirm",
+   "question": "Turn off exact sizes, with your password?",
+   "yes": "Turn off"
+  },
+  {
+   "id": "back-up-my-history",
+   "row": "Back up my history",
+   "tab": "worldpoint",
+   "order": 8,
+   "kind": "act",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "about"
+   ],
+   "needs": [],
+   "start": "figures",
+   "plan": "back-up-my-history"
+  },
+  {
+   "id": "restore-my-history-from-a-backup",
+   "row": "Restore my history from a backup",
+   "tab": "worldpoint",
+   "order": 9,
+   "kind": "act",
+   "ai": true,
+   "shown": false,
+   "figures": [],
+   "needs": [
+    "the tracker letting go of its days when told: restoring writes its files, so it is held until the side-by-side week is over"
+   ]
+  },
+  {
+   "id": "delete-my-history",
+   "row": "Delete my history",
+   "tab": "worldpoint",
+   "order": 10,
+   "kind": "act",
+   "ai": false,
+   "shown": false,
+   "figures": [],
+   "needs": [
+    "the tracker letting go of its days when told: a change to the recorder, held until the side-by-side week is over"
+   ],
+   "start": "confirm",
+   "question": "Delete my history? Moves it to the Trash.",
+   "yes": "Delete"
+  },
+  {
+   "id": "remove-worldpoint-completely",
+   "row": "Remove Worldpoint completely",
+   "tab": "worldpoint",
+   "order": 11,
+   "kind": "act",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "about"
+   ],
+   "needs": [],
+   "plan": "remove-worldpoint-completely",
+   "start": "figures"
+  }
+ ]
+}

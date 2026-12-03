@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.nathankramm.worldpoint",
+  "name": "Worldpoint",
+  "version": "0.9.0",
+  "author": "nathankramm",
+  "license": "MIT",
+  "homepage": "https://github.com/nathankramm/omarchy-worldpoint",
+  "description": "Time & Space: screen time and disk space in one bar icon. Per-app time hour by hour, exact free space with a forecast and safe cleanup, and the apps you never open that still take space. All local. Worldpoint replaces Kanso Screen Time and Kanso Disk Space.",
+  "kinds": [
+    "service",
+    "bar-widget"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "qml/Service.qml",
+    "barWidget": "qml/BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Worldpoint",
+    "description": "Screen time per app and free disk space",
+    "category": "System",
+    "aliases": ["screen-time", "disk", "disk-space", "storage", "time"],
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "watchGiB": 50,
+      "lowGiB": 30,
+      "criticalGiB": 15,
+      "slowHorizonDays": 14,
+      "notifications": true,
+      "numberOnBar": true,
+      "totalsOnly": false
+    },
+    "schema": [
+      { "key": "watchGiB", "type": "integer", "label": "Watch below (GiB)", "min": 12, "max": 1000, "step": 1, "defaultValue": 50 },
+      { "key": "lowGiB", "type": "integer", "label": "Low below (GiB)", "min": 11, "max": 1000, "step": 1, "defaultValue": 30 },
+      { "key": "criticalGiB", "type": "integer", "label": "Critical below (GiB)", "min": 11, "max": 1000, "step": 1, "defaultValue": 15, "description": "Omarchy blocks updates below 10 GiB; that line is not a setting." },
+      { "key": "slowHorizonDays", "type": "integer", "label": "Warn when Critical is this many days away", "min": 1, "max": 60, "step": 1, "defaultValue": 14 },
+      { "key": "notifications", "type": "boolean", "label": "Notifications", "defaultValue": true },
+      { "key": "numberOnBar", "type": "boolean", "label": "Show free GiB on the bar at Low and Critical", "defaultValue": true },
+      { "key": "totalsOnly", "type": "boolean", "label": "Report for your AI: totals only", "defaultValue": false, "description": "For an AI in the cloud: totals only, no folder or file names." }
+    ]
+  }
+}
