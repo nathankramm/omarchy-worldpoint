@@ -87,7 +87,7 @@ Item {
                 visible: frame.footerLink === ""
                 anchors.left: parent.left
                 anchors.right: switcher.left
-                anchors.rightMargin: Style.space(8)
+                anchors.rightMargin: frame.cardStyle.sideGap
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 3
                 elide: Text.ElideRight

@@ -39,10 +39,13 @@ The plan is one more file, what this prints; it changes nothing:
 <plugin>/bin/worldpoint plan empty-the-trash
 ```
 
-Worldpoint measures the Trash while you start, so the plan may not be there
-yet. The prompt names the command that waits for it, `worldpoint ready`:
-run it first. It prints the plan once it is written, and the figures are
-written by then. If it says Worldpoint is still measuring, run it again.
+Worldpoint measures the Trash while you start, and that can take a few
+minutes. **Your first words say so**, before you run anything, exactly as
+the prompt gives them: "Worldpoint is measuring what's there now. This can
+take a few minutes." Then run the command the prompt names to wait for the
+plan, `worldpoint ready`. It prints the plan once it is written, and the
+figures are written by then. If it says Worldpoint is still measuring, run
+it again.
 
 The plan's `state` is `ok` when there is something to do. Then `question`
 is the one question to ask, in Worldpoint's words, and `steps` holds what

@@ -58,6 +58,8 @@ Test hooks (environment):
     WORLDPOINT_TEST_READONLY, WORLDPOINT_TEST_BOOT, WORLDPOINT_TEST_MISE,
     WORLDPOINT_TEST_CACHE_TOOLS:    health.py and categories.py (tests only)
     WORLDPOINT_TEST_DISKTREE=<path> the disk explorer's stand-in (tests only)
+    WORLDPOINT_TEST_JOIN=<json argv> what runs after a scan in the apps join's
+                                    place (tests only; none named, none runs, M135)
 
 The card's fields: docs/card-contract.md (the CARD CONTRACT).
 """
@@ -88,6 +90,7 @@ sys.dont_write_bytecode = True
 
 import alerts
 import categories
+import changed
 import changes
 import chart
 import cleanups
@@ -113,6 +116,13 @@ KEEP_SECONDS = 120 * 86400  # §5: samples are kept 120 days
 COMPACT_SLACK = 86400  # rewrite the file at most about once a day
 STALE_AFTER = 30 * 60  # two missed 15-minute ticks: Service has stalled
 SCAN_EVERY = 24 * 3600  # §5: daily
+# M125: this much more free space than at the last run, with no receipt of
+# Worldpoint's to say why (a clean-up in Disktree, files deleted by hand),
+# and the scan's rows are stale: scan again
+FREED_SCAN = units.GIB
+# ... but not within an hour of the last run: a build that writes and
+# deletes gigabytes must not scan the disk round the clock
+FREED_GAP = 3600
 
 
 # a preview's fixture folder in place of the state folder (D130)
@@ -555,6 +565,8 @@ def base_card(now, state, message):
         "scanning": views.scanning(None),
         "palette": {"yellow": ""},
         "scan_at": 0,
+        # whether Disktree is installed: the card's folder links (24C)
+        "disktree": False,
         # every warning, gravest first, and the What now panels (D119, D120)
         "warnings": [],
         "panels": {},
@@ -662,6 +674,7 @@ def build_card(samples, doc, alerts_ok, settings, settings_notice, now, known=No
                  facts={"free": avail, "low": settings["low"],
                         "metadata": metadata_percent(doc if alerts_ok else None)})  # fmt: skip
     known.setdefault("ledgers", [])
+    known["samples"] = samples
     scan_fields(card, colour, size, settings_notice, now, known)
     series = known.get("series")
     if series is None:
@@ -722,7 +735,7 @@ def exactness_now(scan, last_run, known=None, now=None):
     return exactness.block(fstype, status, last_run, measured_at, run)
 
 
-def scan_due(scan_at, last_run, ex, cleanup, now, started=0):
+def scan_due(scan_at, last_run, ex, cleanup, now, started=0, freed=0):
     """Service scans when this is true (§5, D94): more than a day after the
     last run (before the first, scan_at is 0), at once for a current helper
     that has not measured (D77; also when the last scan ran before setup or
@@ -734,18 +747,49 @@ def scan_due(scan_at, last_run, ex, cleanup, now, started=0):
     again for a day (D101), and a cleanup is never due twice. One dated over
     an hour ahead of the clock waits (a wrong clock must not rescan every
     tick)."""
-    return scan_reason(scan_at, last_run, ex, cleanup, now, started) != ""
+    return scan_reason(scan_at, last_run, ex, cleanup, now, started, freed) != ""
 
 
-def scan_reason(scan_at, last_run, ex, cleanup, now, started=0):
+def last_ran(scan_at, last_run, started=0):
+    """When the last run was: the last scan, the helper's last run, or the
+    start of one that never finished (D79, D149)."""
+    return max(scan_at, (last_run or {}).get("measured_at") or 0, started)
+
+
+def freed_since(samples, ledger_doc, ran, now):
+    """How much more space is free now than at the last run (M125), by the
+    newest real sample after it: against the ledger's own Free where the
+    ledger is that run's, else against the newest real sample up to it. 0
+    where either side is missing: no base, no rise. Fake samples (a level
+    test) never count."""
+    real = [
+        s for s in samples if not s.get("fake") and s["t"] <= now + units.FUTURE_SLACK
+    ]
+    after = [s for s in real if s["t"] > ran]
+    if not after or ran <= 0:
+        return 0
+    base = None
+    if ledger_doc and ledger_doc.get("measured_at") == ran:
+        base = next((r.get("bytes") for r in ledger_doc.get("rows") or []
+                     if isinstance(r, dict) and r.get("id") == "free"), None)  # fmt: skip
+    if not units.whole(base, 0):
+        before = [s for s in real if s["t"] <= ran]
+        if not before:
+            return 0
+        base = before[-1]["avail"]
+    return max(after[-1]["avail"] - base, 0)
+
+
+def scan_reason(scan_at, last_run, ex, cleanup, now, started=0, freed=0):
     """Why Service should scan, as scan_due says it should: "" (it should not);
     "now" for every reason that cannot wait (no run yet, a helper that has not
-    measured, the retry after a timeout, a cleanup newer than the last run);
-    "daily" when the one reason is that a day has passed since the last run.
-    Only the daily scan may wait for a good moment (M62)."""
+    measured, the retry after a timeout, a cleanup newer than the last run,
+    and `freed`: a gigabyte or more freed since the last run, an hour or more
+    ago, M125); "daily" when the one reason is that a day has passed since
+    the last run. Only the daily scan may wait for a good moment (M62)."""
     if ex["issue"] == "measuring":
         return ""
-    ran = max(scan_at, (last_run or {}).get("measured_at") or 0, started)
+    ran = last_ran(scan_at, last_run, started)
     unrun = ex["mode"] == "exact" and exactness.unrun(last_run)
     if ex["mode"] == "pending" or unrun or exactness.retrying(last_run):
         return "now"
@@ -755,6 +799,8 @@ def scan_reason(scan_at, last_run, ex, cleanup, now, started=0):
     if now - ran > SCAN_EVERY:
         # before the first run there is nothing to show meanwhile
         return "daily" if ran > 0 else "now"
+    if freed >= FREED_SCAN and now - ran >= FREED_GAP:
+        return "now"
     return ""
 
 
@@ -777,6 +823,7 @@ def scan_fields(card, colour, size, settings_notice, now, known=None):
     last_run = load_state(state_file("measure.json"))
     cleanup = read_last_cleanup()
     ex = exactness_now(scan, last_run, known, now)
+    stored_ledger = doc
     # when it last scanned, shown or not: Service's daily cadence (§5)
     card["scan_at"] = scan["measured_at"] if scan else 0
     # the count runs from the helper's run going on, never from a run gone (M107)
@@ -801,10 +848,12 @@ def scan_fields(card, colour, size, settings_notice, now, known=None):
     # a read-only disk could not keep a scan (D102);
     # a run that never finished counts from its start (D149)
     started = marker["started_at"] if marker else 0
+    ran = last_ran(card["scan_at"], last_run, started)
+    freed = freed_since(known.get("samples") or [], stored_ledger, ran, now)
     card["exactness"]["scan_due"] = not (known or {}).get("readonly") and scan_due(
-        card["scan_at"], last_run, ex, cleanup, now, started
+        card["scan_at"], last_run, ex, cleanup, now, started, freed
     )
-    reason = scan_reason(card["scan_at"], last_run, ex, cleanup, now, started)
+    reason = scan_reason(card["scan_at"], last_run, ex, cleanup, now, started, freed)
     level = (known or {}).get("level")
     card["exactness"]["scan_may_wait"] = card["exactness"]["scan_due"] and scan_may_wait(reason, level)  # fmt: skip
     if ex["issue"] == "measuring":
@@ -837,8 +886,12 @@ def scan_fields(card, colour, size, settings_notice, now, known=None):
         scan, now, cleanup, views.shared_readings(doc), have, expected,
         known.get("totals_only", False),
     )  # fmt: skip
+    # whether Disktree is there to open: the card's folder links show only
+    # then (Usage's are the engine's own; Caches by app and an app page
+    # carry each folder's command in the stored join, run 7f, 24C)
+    card["disktree"] = bool(known.get("disktree", disktree_installed()))
     card["used"] = views.used_view(
-        doc, now, colour, known.get("disktree", disktree_installed()),
+        doc, now, colour, card["disktree"],
         card["glance"].get("change_text", "") if doc else "", grown if doc else None,
     )  # fmt: skip
 
@@ -956,17 +1009,36 @@ def protected_paths():
 
 
 def guarded(scan):
-    """The stored scan with protect.json as it is NOW kept out of it: a path
-    protected since the scan, or a list that went bad, is never offered from
-    an older scan's rows. The scan itself leaves protected folders out of App
-    caches and Downloads one by one; here a row that touches one goes whole."""
+    """The stored scan as it may be offered NOW. protect.json as it is now
+    is kept out of it: a path protected since the scan, or a list that went
+    bad, is never offered from an older scan's rows. The scan itself leaves
+    protected folders out of App caches and Downloads one by one; here a row
+    that touches one goes whole. And what a cleanup changed since a row was
+    measured is taken out of that row (changed.json, M124): nothing is
+    offered again at the size it had before the cleanup."""
     if not scan or not isinstance(scan.get("categories"), list):
         return scan
+    at = scan.get("measured_at", 0)
+    ctx = categories.Context(os.path.expanduser("~"), [], at)
+    cats = changed.apply(scan["categories"], changed_marks(), at, ctx)
     paths = protected_paths()
-    if not paths:
-        return scan
-    ctx = categories.Context(os.path.expanduser("~"), [], scan.get("measured_at", 0))
-    return {**scan, "categories": categories.protect(scan["categories"], ctx, paths)}
+    if paths:
+        cats = categories.protect(cats, ctx, paths)
+    return scan if cats is scan["categories"] else {**scan, "categories": cats}
+
+
+def changed_marks():
+    """changed.json: what cleanups changed since the rows were measured."""
+    return changed.valid(load_state(state_file(changed.NAME)))
+
+
+def settle_changed(now):
+    """A full scan begun at `now` settles every older mark (M124). Called
+    under the state lock; written only when a mark goes."""
+    doc = changed_marks()
+    left = changed.pruned(doc, now)
+    if left != doc:
+        write_json(state_file(changed.NAME), left)
 
 
 def lower_priority():
@@ -989,6 +1061,47 @@ def lower_priority():
             )
             io = "idle" if p.returncode == 0 else io
     return {"nice": os.nice(0), "io": io}
+
+
+# the runs of this process that wrote the scan's figures: main() starts the
+# apps join once after any (M135)
+FOLLOW = []
+JOIN_NICE = 10
+
+
+def join_command():
+    """The apps join's own compute (python/apps_store.py). Under the test
+    suite only the stand-in a test names runs (WORLDPOINT_TEST_JOIN, a JSON
+    argv), never the real one: it would read the machine's apps (M123)."""
+    if os.environ.get("WORLDPOINT_TESTING") == "1":
+        hook = os.environ.get("WORLDPOINT_TEST_JOIN")
+        return json.loads(hook) if hook else None
+    return [sys.executable, "-I", os.path.join(HERE, "apps_store.py"), "compute"]
+
+
+def follow_with_join():
+    """The scan's new sizes reach the stored apps now, not at the Service's
+    next 6-hour run (M135): the picker, Caches by app and the app pages read
+    apps.json. Started once the card is printed, as this process's last
+    act, and left to run on its own: the Service that waits for this
+    process never waits for the join, so it holds none of this process's
+    pipes and is in a session of its own. It starts no higher than
+    JOIN_NICE, as the Service runs it: this process lowers itself first
+    (a scan is at 19 already and stays there) and the join inherits it. A
+    join that cannot start changes nothing: the Service's timer still runs."""
+    argv = join_command()
+    if not argv:
+        return
+    with contextlib.suppress(OSError):
+        os.nice(max(0, JOIN_NICE - os.nice(0)))
+    with contextlib.suppress(OSError, ValueError):
+        subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
 
 
 def cmd_scan(now, settings, settings_notice, loaded=None):
@@ -1056,6 +1169,8 @@ def cmd_scan(now, settings, settings_notice, loaded=None):
                 + "\n",
             )
             write_json(state_file("ledger.json"), doc)
+            FOLLOW.append("scan")
+            settle_changed(now)
             if measured_scan:
                 keep_ledger(doc, now)
             # a cleanup lowers the review baseline to the new reclaimable (D58)
@@ -1118,6 +1233,7 @@ def cmd_rescan(now, settings, settings_notice, loaded=None, only=()):
                 json.dumps({**old, "categories": [*rows, *fresh.values()], "measure": helper},
                            indent=1) + "\n",
             )  # fmt: skip
+            FOLLOW.append("rescan")
     return cmd_card(now, settings, settings_notice, loaded, known)
 
 
@@ -1276,7 +1392,9 @@ def main(argv=None):
         text = str(e).splitlines()[0] if str(e) else type(e).__name__
         print(json.dumps(base_card(now, "error", text), ensure_ascii=False))
         return 1
-    print(json.dumps(card, ensure_ascii=False))
+    print(json.dumps(card, ensure_ascii=False), flush=True)
+    if FOLLOW:
+        follow_with_join()
     return 0
 
 

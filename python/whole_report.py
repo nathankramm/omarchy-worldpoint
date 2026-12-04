@@ -2,6 +2,9 @@
 """whole_report.py: the one report. It only reads.
 
     whole_report.py --md     one Markdown document on stdout
+    whole_report.py --unused the report's last section alone, "Unused apps",
+                             word for word: what Remove apps I don't use
+                             reads (run 7f, item 35)
 
 One document for a person or an agent (the v1 additions' 6): what the apps
 take and how much they are used, then the disk, then screen time, whose last
@@ -99,9 +102,44 @@ def build(now):
     return lines, made, [w for w in (why_space, why_time) if w]
 
 
+UNUSED_TITLE = "# Worldpoint report: unused apps"
+UNUSED_HEADING = "## Unused apps"
+# where the section is one line: left out, or not worked out yet
+UNUSED_NOTE = "Unused apps: "
+
+
+def unused_section(now):
+    """(the Unused apps section as its own document, "") or (None, why):
+    the Time engine's report from that heading to its end, which is where
+    the report itself ends. Nothing is worked out here."""
+    unused = os.path.join(unused_store.state_dir(), unused_store.STORE_NAME)
+    time, why = run([sys.executable, engine("screen_time.py", "WORLDPOINT_TIME_ENGINE"),
+                     "report", "--md", "--unused-from", unused])  # fmt: skip
+    if time is None:
+        return None, why
+    lines = time.rstrip("\n").split("\n")
+    if UNUSED_HEADING in lines:
+        section = lines[lines.index(UNUSED_HEADING) :]
+    else:
+        # nothing worked out: the section is its one line saying why
+        section = [x for x in lines if x.startswith(UNUSED_NOTE)][-1:]
+    if not section:
+        return None, "the report has no Unused apps section"
+    return [UNUSED_TITLE, "", NAMES_ARE_DATA, "",
+            f"- Generated: {now.strftime('%Y-%m-%d %H:%M %Z').strip()}", "",
+            *section], ""  # fmt: skip
+
+
 def main(argv):
+    if argv[1:] == ["--unused"]:
+        lines, why = unused_section(datetime.datetime.now().astimezone())
+        if lines is None:
+            # the task still opens, and reads why there is nothing to do
+            lines = [UNUSED_TITLE, "", FAILED.format(why=why)]
+        print("\n".join(lines))
+        return 0
     if argv[1:] != ["--md"]:
-        print("usage: whole_report.py --md", file=sys.stderr)
+        print("usage: whole_report.py --md | --unused", file=sys.stderr)
         return 2
     lines, made, whys = build(datetime.datetime.now().astimezone())
     if made == 0:

@@ -16,6 +16,11 @@ QtObject {
     property string fontFamily: Style.font.family
     // + the popup's insets = 460 on screen (Screen Time's width; Space's 440 grows to it)
     property int cardWidth: Style.space(428)
+    // The least room between a row's left side and its right side: a name
+    // is cut short this far before its value, and what cannot be cut moves
+    // to a line of its own. Under it the two read as one sentence
+    // ("used of 951.9 Scan now ›", plan §30). tools/render.py measures it.
+    readonly property int sideGap: Style.space(16)
 
     // tabular figures: numbers that change keep their width
     readonly property var tnum: ({

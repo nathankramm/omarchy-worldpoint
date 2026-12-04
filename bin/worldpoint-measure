@@ -24,7 +24,9 @@ on-disk size and stays inside each argument's subvolume (-x):
            difference within its own subvolume: what it frees once they
            rotate (D70); the same for each folder the request names alone,
            while the run is young (D99); a kept category's own on-disk
-           size (D104)
+           size (D104); and, last, the own on-disk size of each path the
+           request names for it (M132): compsize of that path alone, a
+           size and never what deleting it frees
 
 The category paths come from a request file the engine writes as the user,
 found from SUDO_UID's home, and every path is checked before it is used
@@ -82,6 +84,10 @@ MAX_HELPER = 1 << 20
 MAX_EACH = 5
 # no folder of its own is started past this many seconds into the run (D99)
 EACH_BUDGET = 90
+# the paths measured for their own size, in all (M132)
+MAX_OWN = 400
+# none of them is started once their phase is this many seconds old
+OWN_BUDGET = 120
 # A category may only measure under the roots it is bound to (D72, D74); "~"
 # is the invoking user's home, where every path must also be the user's own.
 CATEGORY_ROOTS = {
@@ -623,6 +629,50 @@ def measure(reach, unreached, request, home, uid, disk=compsize):
 
     items = list((request.get("categories") or {}).items())
     out["categories"] = dict(zip([cid for cid, _ in items], in_pool(one, items)))
+    # last, so every figure above is measured before any of these starts
+    for cid, sizes in own_sizes(items, out["categories"], home, uid, disk).items():
+        out["categories"][cid]["own"] = sizes
+    return out
+
+
+def own_sizes(items, results, home, uid, disk, clock=time.monotonic):
+    """The own on-disk size of each path a category names in `own` (M132):
+    compsize of that path alone, every extent it holds once at its size on
+    disk. A size, never what deleting it frees: data a snapshot or another
+    file shares is counted here in full. Only a path among the paths of a
+    category that was measured, checked again as they were (D72); at most
+    MAX_OWN in all, and none started once OWN_BUDGET seconds have gone. A
+    path not reached, gone or refused is left out, never guessed."""
+    jobs = []
+    for cid, cat in items:
+        if (results.get(cid) or {}).get("state") != "ok" or cat.get("kept") is True:
+            continue
+        wanted = cat.get("own")
+        for p in wanted if isinstance(wanted, list) else []:
+            if len(jobs) < MAX_OWN and p in cat["paths"]:
+                jobs.append((cid, p))
+    if not jobs:
+        return {}
+    started = clock()
+
+    def one(job):
+        cid, p = job
+        if clock() - started > OWN_BUDGET:
+            return None
+        pins = Pins()
+        try:
+            if not checked_paths(cid, [p], home, uid):
+                return None  # gone since the scan
+            return disk([pins.arg(p)], pins.fds())
+        except Refused:
+            return None
+        finally:
+            pins.close()
+
+    out = {}
+    for (cid, p), size in zip(jobs, in_pool(one, jobs)):
+        if size is not None:
+            out.setdefault(cid, {})[p] = size
     return out
 
 

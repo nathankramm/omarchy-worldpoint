@@ -49,9 +49,9 @@ The plan's `state` is `ok` when something can be brought back. Then
 `question` is the one question to ask, in Worldpoint's words, and `steps`
 holds what will run: each step's `text`, its `command` (the exact line to
 run) and its `undo`. A step whose `by_user` is true installs an app again
-and asks for the password: the user runs it, not you. `summary` says in
-one sentence what cannot come back and why, by kind; `notes` says it for
-each thing, for when the user asks.
+and asks for the password: the user runs it, not you. `summary` names
+what is gone for good, each thing with when it went; it may be empty.
+`notes` says what became of everything else, for when the user asks.
 
 **Any other `state` means there is nothing to run.** Say what `summary`
 says, word for word, and stop. Ask nothing: there is nothing to say yes
@@ -60,11 +60,12 @@ to.
 ## Its own rules
 
 1. **Keep it short.** What can come back (the steps' `text`), then
-   `summary` as it is. "Gone for good" is said plainly; do not soften it
-   and do not go looking for the thing elsewhere. Do not list `notes`,
-   commands or past cleanups unless the user asks; then quote `notes`.
-   Never guess what something was ("if it was a cache"): `summary` and
-   `notes` already say what each thing is.
+   `summary` as it is; an empty `summary` means say nothing there. "Gone
+   for good" is said plainly; do not soften it and do not go looking for
+   the thing elsewhere. Name nothing as gone that `summary` does not name.
+   Do not list `notes`, commands or past cleanups unless the user asks;
+   then quote `notes`. Never guess what something was ("if it was a
+   cache"): `summary` and `notes` already say what each thing is.
 2. **Ask the plan's `question`, word for word, once.** It is the only
    question of this task. Put nothing in its place and add no question of
    your own, before or after. Nothing is changed before the yes. If the user wants only some of them back, those are the steps
@@ -81,7 +82,10 @@ to.
    first. Something deleted for good, or in another drive's Trash, is not
    in it: say Worldpoint cannot bring that back. Where a note says more
    things are in the Trash, say that note as it is.
-7. **Putting something back takes its space again.** Say so in a line.
+7. **Say nothing about space for a thing from the Trash.** It takes its
+   space while it is in the Trash, so putting it back changes nothing.
+   Only an app installed again takes space again: say so in a line when a
+   step installs one.
 
 ## Answer
 

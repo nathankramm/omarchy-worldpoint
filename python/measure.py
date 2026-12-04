@@ -176,6 +176,7 @@ def parse_exact(block):
             "now_bytes": c["now_bytes"],
             "after_bytes": c.get("after_bytes"),
             "each": each_of(c.get("each")),
+            "own": own_of(c.get("own")),
         }
     return {"state": "ok", "rows": dict(rows), "children": dict(children),
             "unreached": list(unreached), "categories": out_cats}  # fmt: skip
@@ -201,6 +202,13 @@ def each_of(each):
         for p, e in each.items()
         if isinstance(p, str) and freed(e)
     }
+
+
+def own_of(own):
+    """Each path's own size on disk (M132); a malformed one is dropped."""
+    if not isinstance(own, dict):
+        return {}
+    return {p: n for p, n in own.items() if isinstance(p, str) and units.whole(n, 0)}
 
 
 def timeout():
@@ -268,6 +276,10 @@ def request_doc(cats, ledger_doc, now, essentials=False):
             if c.get("each") and not essentials:
                 # the offered folders, each alone, biggest first (D99)
                 out["categories"][c["id"]]["each"] = c["each"]
+            own = [] if essentials else categories.own_paths(c)
+            if own:
+                # the paths offered one by one: each one's own size (M132)
+                out["categories"][c["id"]]["own"] = own
     for row in [] if essentials else (ledger_doc or {}).get("rows", []):
         if row["id"] in ("home", "system", "var") and row["children"]:
             out["children"][row["id"]] = [

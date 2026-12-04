@@ -6,6 +6,7 @@ No estimated size appears anywhere (D78): a row shows its size only when it
 was measured (on ext4 by the scan, on btrfs by the helper); otherwise "—".
 Docker's own figure is shown as "reported by Docker", never counted (D75)."""
 
+import changed
 import ledger
 import units
 
@@ -59,8 +60,11 @@ def shown(cat):
 def group_of(cat):
     if cat["state"] == "needs sudo":
         return "sudo"
-    # an error, or an app's caches waiting for it to close (D129)
-    if cat["state"] == "error" or (cat["state"] == "ok" and cat.get("waiting")):
+    # an error, a row a cleanup changed since it was measured (M124), or an
+    # app's caches waiting for it to close (D129)
+    if cat["state"] in ("error", "changed") or (
+        cat["state"] == "ok" and cat.get("waiting")
+    ):
         return "now" if cat["frees"] == "now" else "after"
     if offered(cat):
         if cat["frees"] == "rollback":
@@ -75,6 +79,9 @@ def qualifier_of(cat):
     else the category's own qualifier."""
     if cat["state"] == "error":
         return "could not measure"
+    # cleaned since it was measured, whole or in part (M124)
+    if cat["state"] == "changed" or cat.get("changed"):
+        return changed.QUALIFIER
     # a cleaner whose share no path shows (pnpm's prune, D128) says why
     unsaid = not (cat.get("reported") or cat.get("unmeasurable") or cat.get("waiting"))
     if offered(cat) and not exact(cat) and unsaid:
@@ -413,7 +420,9 @@ def used_view(doc, now, level_colour, disktree, change="", grown=None):
     stale = now - doc["measured_at"] > STALE_LEDGER
     when = units.when_text(doc["measured_at"], now)
     tenths = used_tenths(doc)
-    rows = [used_row(r, doc, disk, level_colour, tenths) for r in doc["rows"]]
+    # a stale ledger's folders may be gone: no links into them
+    rows = [used_row(r, doc, disk, level_colour, tenths, disktree and not stale)
+            for r in doc["rows"]]  # fmt: skip
     if stale:
         footer = footers(action=RESCAN, verb="rescan")
     elif disktree:
@@ -426,7 +435,9 @@ def used_view(doc, now, level_colour, disktree, change="", grown=None):
         "state": "ok",
         # the hero and Free add up to the total as shown (D132)
         "hero_text": units.usage_number(units.tenths(disk) - tenths["free"]),
-        "hero_caption": f"used of {units.usage_number(units.tenths(disk))}",
+        # with its unit: beside "Scan now ›" a bare "951.9" read as part
+        # of the next words (plan §30)
+        "hero_caption": f"used of {units.usage_number(units.tenths(disk))} GiB",
         "when_text": scanned_text(doc["measured_at"], now),
         "scan_link": SCAN_LINK,
         # a stale ledger says so; else what changed since the last look
@@ -489,11 +500,28 @@ def shared_readings(doc):
     return {"snapshots": usage_text(used_tenths(doc)["snapshots"])}
 
 
-def used_row(row, doc, disk, level_colour, tenths):
+def folder_links(row, shown, disktree):
+    """A folder row's sub-line as its parts, each a link that opens Disktree
+    on that folder (run 7f, 24C): [{text, argv}], "other" and a folder with
+    no absolute path with no argv. [] while Disktree is not installed: the
+    card then paints the plain sub-line."""
+    if not disktree:
+        return []
+    parts = ledger.child_parts(row, shown)
+    # `lead`: the dot that stands before a part, so the card joins nothing
+    # itself; it paints the two a label's width apart, as the tabs are
+    return [{"lead": "·" if n else "", "text": text,
+             "argv": disktree_at(folder)["argv"] if folder.startswith("/") else []}
+            for n, (text, folder) in enumerate(parts)]  # fmt: skip
+
+
+def used_row(row, doc, disk, level_colour, tenths, disktree=False):
     rid = row["id"]
     sub = FIXED_SUBS.get(rid, "")
+    links = []
     if rid in FOLDER_ROWS and row["children"]:
         sub = ledger.child_names(row, tenths[rid])
+        links = folder_links(row, tenths[rid], disktree)
     if rid == "remainder":
         sub = ledger.remainder_sub(doc)
     colour = {rid: "muted" for rid in DIM_ROWS} | {"free": level_colour}
@@ -503,6 +531,8 @@ def used_row(row, doc, disk, level_colour, tenths):
         "id": rid,
         "label": used_label(row),
         "sub": sub,
+        # the same line in parts, each folder a link into Disktree (24C)
+        "sub_parts": links,
         "text": text,
         "bar": round(max(row["bytes"], 0) / disk, 4) if disk else 0.0,
         "colour": colour.get(rid, "accent"),

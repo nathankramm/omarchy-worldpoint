@@ -64,6 +64,9 @@ Item {
     readonly property var segments: live && doc.segments ? doc.segments : []
     readonly property var footer: live && doc.footer ? doc.footer : null
     readonly property int rowHeight: Math.ceil(bodyMetrics.height) + Style.space(7)
+    // the least room between a row's two sides (CardStyle.sideGap, its copy:
+    // this card is painted from its own properties)
+    readonly property int sideGap: Style.space(16)
     // each detail tab's page: the past one asked for, else the card's current one
     readonly property var dayPage: hc.pageFor("today", "day")
     readonly property var dayHours: dayPage ? dayPage.hours : null
@@ -228,7 +231,7 @@ Item {
             id: rowName
             x: Style.space(12)
             y: Style.space(2)
-            width: rowVs.x - x - Style.space(8)
+            width: rowSide.x - x - hc.sideGap
             textFormat: Text.PlainText
             text: row.modelData.name || ""
             color: row.modelData.other ? hc.muted : hc.foreground
@@ -239,28 +242,37 @@ Item {
             elide: Text.ElideRight
         }
 
-        Caption {
-            id: rowVs
-            // the glance is the least on screen: times only (audit P1); Day keeps the comparison
-            visible: hc.page !== "glance"
-            x: rowValue.x - Style.space(14) - implicitWidth
-            anchors.baseline: rowName.baseline
-            text: row.modelData.vs_text || ""
-            font.features: hc.tnum
-        }
+        // the right side, one Row: the comparison, then the time in its
+        // own column; the name is cut short before it
+        Row {
+            id: rowSide
+            x: parent.width - width
+            // the name's font, so the name's baseline
+            y: rowName.y
+            spacing: Style.space(14)
 
-        Text {
-            id: rowValue
-            x: parent.width - Style.space(64)
-            width: Style.space(64)
-            horizontalAlignment: Text.AlignRight
-            anchors.baseline: rowName.baseline
-            textFormat: Text.PlainText
-            text: row.modelData.value_text || ""
-            color: hc.foreground
-            font.family: hc.fontFamily
-            font.pixelSize: Style.font.body
-            font.features: hc.tnum
+            Caption {
+                id: rowVs
+                // the glance is the least on screen: times only (audit P1); Day keeps the comparison
+                visible: hc.page !== "glance" && text !== ""
+                anchors.baseline: rowValue.baseline
+                text: row.modelData.vs_text || ""
+                font.features: hc.tnum
+            }
+
+            Text {
+                id: rowValue
+                // its column, and all of a time longer than the column
+                // ("4182h 32m" in a year)
+                width: Math.max(Style.space(64), implicitWidth)
+                horizontalAlignment: Text.AlignRight
+                textFormat: Text.PlainText
+                text: row.modelData.value_text || ""
+                color: hc.foreground
+                font.family: hc.fontFamily
+                font.pixelSize: Style.font.body
+                font.features: hc.tnum
+            }
         }
     }
 
@@ -345,7 +357,7 @@ Item {
         // #1/#3: the notice takes the all-time line's place; the card's size holds
         Caption {
             visible: hc.noticeDetail !== ""
-            width: pageSwitch.x - Style.space(8)
+            width: pageSwitch.x - hc.sideGap
             elide: Text.ElideRight
             text: hc.noticeDetail
         }
@@ -372,58 +384,69 @@ Item {
             view: header.view
         }
 
+        // The header's right side: ‹, the pill, ›. Named for the renders'
+        // check, which finds a right side by where it ends: this one ends
+        // inside its last slot (tools/render.py side_fails).
         Item {
-            id: nextSlot
+            id: pager
+            objectName: "rightSide"
             anchors.right: parent.right
-            width: Style.space(20)
+            width: prevSlot.width + pillSlot.width + nextSlot.width
             height: parent.height
 
-            Link {
-                anchors.centerIn: parent
-                text: "›"
-                font.pixelSize: Style.font.body
-                visible: header.view !== null && header.view.next !== null
-                onActivated: hc.pageRequested(header.pageName, header.view.next)
-            }
-        }
+            Item {
+                id: nextSlot
+                anchors.right: parent.right
+                width: Style.space(20)
+                height: parent.height
 
-        Item {
-            id: pillSlot
-            anchors.right: nextSlot.left
-            width: Style.space(160)
-            height: parent.height
-
-            Rectangle {
-                visible: header.view !== null
-                anchors.centerIn: parent
-                width: pillLabel.implicitWidth + Style.space(12)
-                height: pillLabel.implicitHeight + Style.space(4)
-                radius: height / 2
-                color: Style.normalFillFor(hc.foreground, Commons.Color.accent, Commons.Color.urgent)
-                border.width: 1
-                border.color: Style.normalBorderFor(hc.foreground, Commons.Color.accent, Commons.Color.urgent)
-
-                Caption {
-                    id: pillLabel
+                Link {
                     anchors.centerIn: parent
-                    text: header.pillText
-                    font.features: hc.tnum
+                    text: "›"
+                    font.pixelSize: Style.font.body
+                    visible: header.view !== null && header.view.next !== null
+                    onActivated: hc.pageRequested(header.pageName, header.view.next)
                 }
             }
-        }
 
-        Item {
-            id: prevSlot
-            anchors.right: pillSlot.left
-            width: Style.space(20)
-            height: parent.height
+            Item {
+                id: pillSlot
+                anchors.right: nextSlot.left
+                width: Style.space(160)
+                height: parent.height
 
-            Link {
-                anchors.centerIn: parent
-                text: "‹"
-                font.pixelSize: Style.font.body
-                visible: header.view !== null && header.view.prev !== null
-                onActivated: hc.pageRequested(header.pageName, header.view.prev)
+                Rectangle {
+                    visible: header.view !== null
+                    anchors.centerIn: parent
+                    width: pillLabel.implicitWidth + Style.space(12)
+                    height: pillLabel.implicitHeight + Style.space(4)
+                    radius: height / 2
+                    color: Style.normalFillFor(hc.foreground, Commons.Color.accent, Commons.Color.urgent)
+                    border.width: 1
+                    border.color: Style.normalBorderFor(hc.foreground, Commons.Color.accent, Commons.Color.urgent)
+
+                    Caption {
+                        id: pillLabel
+                        anchors.centerIn: parent
+                        text: header.pillText
+                        font.features: hc.tnum
+                    }
+                }
+            }
+
+            Item {
+                id: prevSlot
+                anchors.right: pillSlot.left
+                width: Style.space(20)
+                height: parent.height
+
+                Link {
+                    anchors.centerIn: parent
+                    text: "‹"
+                    font.pixelSize: Style.font.body
+                    visible: header.view !== null && header.view.prev !== null
+                    onActivated: hc.pageRequested(header.pageName, header.view.prev)
+                }
             }
         }
     }
@@ -695,7 +718,7 @@ Item {
 
             Caption {
                 visible: hc.notice !== ""
-                width: detailsLink.x - Style.space(8)
+                width: detailsLink.x - hc.sideGap
                 elide: Text.ElideRight
                 text: hc.notice
             }

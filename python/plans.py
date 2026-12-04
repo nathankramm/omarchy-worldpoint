@@ -35,6 +35,7 @@ sys.dont_write_bytecode = True
 
 import apps_store
 import backup
+import categories
 import disk_space as space
 import measure
 import names_set
@@ -79,7 +80,7 @@ def plan(plan_id, state="ok", steps=(), notes=(), total=None, question=""):
     with nothing to run, which asks nothing."""
     return {"schema": SCHEMA, "id": plan_id, "state": state,
             "question": question if state == "ok" else "", "total_bytes": total,
-            "total_text": units.reading(total) if total is not None else "",
+            "total_text": units.fine_size(total) if total is not None else "",
             "steps": list(steps), "notes": [n for n in notes if n]}  # fmt: skip
 
 
@@ -89,7 +90,7 @@ def step(text, argv, size=None, undo="", look=(), paths=(), by_user=False):
     `by_user`: it asks for the password, so the user runs it."""
     return {"text": text, "argv": list(argv), "command": shlex.join(argv),
             "by_user": by_user, "paths": list(paths), "size_bytes": size,
-            "size_text": units.reading(size) if size is not None else "",
+            "size_text": units.fine_size(size) if size is not None else "",
             "undo": undo, "look_first": [list(a) for a in look],
             "look_first_commands": [shlex.join(a) for a in look]}  # fmt: skip
 
@@ -102,18 +103,9 @@ def trash_question(size):
     if size is None:
         return "Empty the trash? Its size is not measured yet, and it can't be undone." + YES_OR_NO  # fmt: skip
     return (
-        f"Empty the trash? It frees {units.reading(size)} and can't be undone."
+        f"Empty the trash? It frees {units.fine_size(size)} and can't be undone."
         + YES_OR_NO
     )
-
-
-def downloads_question(steps, size):
-    one = len(steps) == 1
-    what = "this file" if one else f"these {len(steps)} files"
-    it, comes = ("it", "It comes") if one else ("them", "They come")
-    came = f" {comes} to {units.reading(size)}." if size is not None else ""
-    return (f"Move {what} from Downloads to the Trash?{came} You can restore {it} until "
-            f"the Trash is emptied.{YES_OR_NO}")  # fmt: skip
 
 
 def category(report, cid):
@@ -139,10 +131,9 @@ def moved(here, argv, *where):
     return list(argv)
 
 
-def category_plan(plan_id, report, cid, whole, here=""):
-    """A plan from one cleanup category of the Space report: its own commands
-    and sizes. `whole`: the category is one command (the Trash); else one per
-    item (a file in Downloads), each by Worldpoint's guarded move."""
+def category_plan(plan_id, report, cid):
+    """A plan from one cleanup category of the Space report that is one
+    command (the Trash): its own commands and its size."""
     c = category(report, cid)
     if c is None or c.get("state") != "ok":
         return plan(plan_id, "not-measured",
@@ -153,31 +144,125 @@ def category_plan(plan_id, report, cid, whole, here=""):
     if size == 0 or (size is None and not c.get("items")):
         return plan(plan_id, "nothing", notes=["There is nothing here to clean.", c.get("note", "")])  # fmt: skip
     commands = c.get("commands") or {}
-    if whole:
-        steps = [step(c["label"], argv, size, c.get("undo", ""),
-                      commands.get("dry_run") or (),
-                      [i["path"] for i in c.get("items") or () if i.get("path")])
-                 for argv in commands.get("real") or ()]  # fmt: skip
-    else:
-        # the report gives the row's commands in one list, one per file: a
-        # file's command is the one whose last word is exactly its path, and
-        # a file with none (an unusual name, D114) is not planned
-        own = {argv[-1]: moved(here, argv, "downloads")
-               for argv in commands.get("real") or () if argv}  # fmt: skip
-        steps = [step(item["path"], own[item["path"]], item.get("frees_bytes"),
-                      c.get("undo", ""), paths=[item["path"]])
-                 for item in c.get("items") or () if item.get("path") in own]  # fmt: skip
+    steps = [step(c["label"], argv, size, c.get("undo", ""),
+                  commands.get("dry_run") or (),
+                  [i["path"] for i in c.get("items") or () if i.get("path")])
+             for argv in commands.get("real") or ()]  # fmt: skip
     if not steps:
         return plan(plan_id, "nothing", notes=["The report offers no command for this.", c.get("note", "")])  # fmt: skip
-    question = trash_question(size) if whole else downloads_question(steps, size)
     notes = [c.get("note", ""), UNMEASURED if size is None else ""]
-    return plan(plan_id, "ok", steps, notes, size, question)
+    return plan(plan_id, "ok", steps, notes, size, trash_question(size))
+
+
+# ---- Clean up my Downloads (run 7f, item 32): one tick-list, as Free up space
+
+
+# one page of a tick box: Claude Code's holds four choices
+SHOWN = 4
+# what the Trash means is said once, here, never on every line (M133)
+DOWNLOADS_QUESTION = (
+    "Which of these should I move to the Trash? You can bring them back until the "
+    "Trash is emptied. Leave all unticked to move nothing."
+)
+DOWNLOAD_SAID = "Last changed {when}."
+UNDATED = "Not changed for 90 days or more."
+# the next ones are in the plan too, to be asked for. Every one of them is
+# measured for its own size on disk (M132); one whose size could not be
+# measured has a line with no size, never a guess
+DOWNLOADS_MOST = categories.OWN_MOST["downloads"]
+MORE_DOWNLOADS = (
+    "{count} more old {files} left out to keep the list short: ask for them."
+)
+# how to see more, true with nothing moved too: a new start lists the same
+# files until some of them are in the Trash (M133)
+MORE_FILES = (
+    "{count} more old {files} in Downloads {are} not in this plan, each smaller than "
+    "the ones in it. Clean up my Downloads lists the next ones once some of these "
+    "are in the Trash. To see them all now, open Downloads in your file manager and "
+    "sort by date."
+)
+NO_OLD_FILES = "No file in Downloads has gone untouched for 90 days: nothing to clean."
+NAME_MOST = 60
+
+
+def year_day(t):
+    """ "Mar 4, 2025": a day that may be years back."""
+    return f"{units.date_text(t)}, {units.local(t).year}"
+
+
+def file_name(path, folder):
+    """A file as its tick-list line names it: its path below the Downloads
+    folder, the middle left out of a very long one. Still only a name: the
+    step's command holds the path itself."""
+    top = folder.rstrip("/") + "/"
+    name = (
+        path[len(top) :] if folder and path.startswith(top) else os.path.basename(path)
+    )
+    if len(name) > NAME_MOST:
+        half = (NAME_MOST - 1) // 2
+        name = name[:half] + "…" + name[-half:]
+    return name
+
+
+def downloads_plan(report, here=""):
+    """The files in Downloads untouched for 90 days, whatever their size, as
+    one tick-list (run 7f, item 32): the four biggest, each with its own
+    size on disk as Worldpoint measured it for that file alone (M132) and
+    when it was last changed, each a step by the guarded move (M102). The
+    next eight are `more_choices`, for the user who asks, in the same form.
+    A size is what the file takes, never a promise of what is freed: a
+    step carries no figure to expect. The rest are counted, never listed:
+    this task measures again each time it starts, and then they move up."""
+    pid = "clean-up-my-downloads"
+    c = category(report, "downloads")
+    if c is None or c.get("state") != "ok":
+        doc = plan(pid, "not-measured",
+                   notes=["The last scan did not measure this: nothing to plan."])  # fmt: skip
+        return dict(doc, choices=[], more_choices=[])
+    # the report gives the row's commands in one list, one per file: a
+    # file's command is the one whose last word is exactly its path, and a
+    # file with none (an unusual name, D114) is not planned
+    own = {
+        argv[-1]: argv for argv in (c.get("commands") or {}).get("real") or () if argv
+    }
+    offered = [i for i in c.get("items") or () if i.get("path") in own]
+    if not offered:
+        return dict(plan(pid, "nothing", notes=[NO_OLD_FILES]), choices=[],
+                    more_choices=[])  # fmt: skip
+    steps, choices = [], []
+    for n, item in enumerate(offered[:DOWNLOADS_MOST], 1):
+        path, size = item["path"], item.get("own_bytes")
+        size = size if units.whole(size, 0) else None
+        one = dict(step(path, moved(here, own[path], "downloads"), None, TO_TRASH,
+                        paths=[path]), row="downloads")  # fmt: skip
+        steps.append(one)
+        name = file_name(path, c.get("folder") or "")
+        when = item.get("modified")
+        choices.append({
+            "label": f"{name} ({units.task_size(size)})" if size is not None else name,
+            "size_bytes": size,
+            "size_text": units.task_size(size) if size is not None else "",
+            "description": DOWNLOAD_SAID.format(when=year_day(when))
+            if units.whole(when, 0) else UNDATED,
+            "commands": [one["command"]], "parts": [str(n)], "by_user": False})  # fmt: skip
+    held = len(choices) - SHOWN
+    more = len(offered) - len(steps) + (c.get("more_files") or 0)
+    notes = [
+        MORE_DOWNLOADS.format(count=held, files="file is" if held == 1 else "files are")
+        if held > 0 else "",
+        MORE_FILES.format(count=more, files="file" if more == 1 else "files",
+                          are="is" if more == 1 else "are") if more else "",
+    ]  # fmt: skip
+    doc = plan(pid, "ok", steps, notes, question=DOWNLOADS_QUESTION)
+    return dict(doc, choices=choices[:SHOWN], more_choices=choices[SHOWN:])
 
 
 # ---- Free up space (run 7e, item 30): one tick-list, planned before the AI opens
 
 
 FREE_QUESTION = "Which of these should I clean? Leave all unticked to clean nothing."
+# the plan holds twelve; four are shown, so the tick box is one page (run
+# 7f, item 34), and the next ones only when the user asks for them
 FREE_MOST = 12
 TRASH_LATER = "Goes to the Trash: the space comes back when you empty the Trash."
 AFTER_UPDATES = "Frees its space only after the next updates."
@@ -195,7 +280,17 @@ UNSIZED_SAID = (
     "{count} more cache folders have no measured size, so they are not listed: Clear "
     "an app's cache takes them one app at a time."
 )
-MORE_SAID = "{count} smaller ones are left out to keep the list short: ask for them."
+MORE_SAID = "{count} smaller {ones} left out to keep the list short: ask for them."
+STILL_MORE = (
+    "{count} smaller still {are} not in this plan: Free up space lists them once "
+    "some of these are cleaned."
+)
+# the Trash's own line (run 7f, item 34): ticking it with other choices
+# makes their moves final too
+TRASH_SAID = (
+    "Empties everything already in the Trash, and whatever you tick here that goes "
+    "to the Trash. It can't be undone."
+)
 NOTHING_TO_FREE = "The last scan found nothing Worldpoint can offer to clean."
 NOT_SCANNED = "The disk has not been scanned yet, so there is nothing to plan."
 
@@ -224,9 +319,9 @@ def free_step(here, c, argv, size, paths, text):
 def free_choice(label, size, said, commands):
     """One line of the tick-list, in plain words: what it is and its one
     size; what happens; and the commands, for when the user asks."""
-    shown = f"{label} ({units.reading(size)})" if size is not None else label
+    shown = f"{label} ({units.fine_size(size)})" if size is not None else label
     return {"label": shown, "size_bytes": size,
-            "size_text": units.reading(size) if size is not None else "", "description": said,
+            "size_text": units.fine_size(size) if size is not None else "", "description": said,
             "commands": [s["command"] for s in commands], "steps": commands}  # fmt: skip
 
 
@@ -271,7 +366,7 @@ def cache_choices(here, c):
         steps = [free_step(here, c, i["real"], i["frees_bytes"], [i["path"]], plain_name(i["path"]))
                  for i in items]  # fmt: skip
         size = sum(i["frees_bytes"] for i in items)
-        said = f"Close {app} first. " + said_of(c, c.get("undo"), True, False)
+        said = close_first(app) + " " + said_of(c, c.get("undo"), True, False)
         choices.append(free_choice(f"{possessive(app)} app caches", size, said, steps))
     return choices, unsized
 
@@ -285,20 +380,47 @@ def row_choice(here, c):
     if not steps:
         return None
     by_user = any(s["by_user"] for s in steps)
-    label = "Empty the Trash" if c["id"] == "trash" else c["label"]
-    return free_choice(label, size, said_of(c, c.get("undo"), False, by_user), steps)
+    if c["id"] == "trash":
+        return free_choice("Empty the Trash", size, TRASH_SAID, steps)
+    return free_choice(
+        c["label"], size, said_of(c, c.get("undo"), False, by_user), steps
+    )
+
+
+def close_first(app):
+    """ "Close the Claude app first.": the app as the user knows it, never a
+    bare name that could be the AI asking (run 7f, item 34)."""
+    return f"Close the {app} app first."
+
+
+def free_now_text(report):
+    """How much is free, read now (M124): the report's own figure is the
+    last 15-minute sample, which a cleanup a minute ago is not in. Under the
+    test suite only the stand-in disk is read, never the machine's (M123):
+    with none named, the report's figure."""
+    fake = space.fake_avail()
+    testing = os.environ.get("WORLDPOINT_TESTING") == "1"
+    if fake is None and testing and not os.environ.get("WORLDPOINT_TEST_STATVFS"):
+        return (report.get("disk") or {}).get("avail_text") or ""
+    if fake is None:
+        fs = space.read_statvfs()
+        fake = fs["bavail"] * fs["frsize"]
+    return units.reading(fake, floor=True)
 
 
 def free_up_space(report, here=""):
     """Every cleanup the last scan offers, as one tick-list in plain words
     (run 7e, item 30): each choice with its one size, what happens, and the
-    commands behind it, numbered as steps for the receipt. Largest first,
-    at most twelve. Never the rollback snapshots, which are only said; the
-    files in Downloads have their own task."""
+    commands behind it, numbered as steps for the receipt. Largest first:
+    the four biggest are `choices`, one page of a tick box, and the next
+    eight `more_choices`, shown only when the user asks (run 7f, item 34).
+    Never the rollback snapshots, which are only said; the files in
+    Downloads have their own task. `situation` is free space read now."""
     pid = "free-up-space"
     cands = (report.get("scan") or {}).get("candidates") or {}
     if not cands:
-        return dict(plan(pid, "not-measured", notes=[NOT_SCANNED]), choices=[], situation="")  # fmt: skip
+        return dict(plan(pid, "not-measured", notes=[NOT_SCANNED]), choices=[],
+                    more_choices=[], situation="")  # fmt: skip
     choices, notes, unsized = [], [], 0
     for c in (c for group in cands.values() for c in group):
         if c.get("state") != "ok" or not c.get("reclaimable"):
@@ -315,11 +437,18 @@ def free_up_space(report, here=""):
             one = row_choice(here, c)
             choices += [one] if one else []
     if not choices:
-        return dict(plan(pid, "nothing", notes=[NOTHING_TO_FREE, *notes]), choices=[], situation="")  # fmt: skip
+        return dict(plan(pid, "nothing", notes=[NOTHING_TO_FREE, *notes]), choices=[],
+                    more_choices=[], situation="")  # fmt: skip
     choices.sort(key=lambda ch: (-(ch["size_bytes"] or 0), ch["label"]))
-    if len(choices) > FREE_MOST:
-        notes.append(MORE_SAID.format(count=len(choices) - FREE_MOST))
-        choices = choices[:FREE_MOST]
+    beyond = len(choices) - FREE_MOST
+    choices = choices[:FREE_MOST]
+    asked = len(choices) - SHOWN
+    if asked > 0:
+        notes.append(MORE_SAID.format(count=asked, ones="one is" if asked == 1 else "ones are"))  # fmt: skip
+    if beyond > 0:
+        notes.append(
+            STILL_MORE.format(count=beyond, are="is" if beyond == 1 else "are")
+        )
     if unsized:
         notes.append(UNSIZED_SAID.format(count=unsized))
     # the steps are run in their numbers' order, and the Trash is emptied
@@ -330,10 +459,11 @@ def free_up_space(report, here=""):
         steps += ch.pop("steps")
         ch["parts"] = [str(n) for n in range(first, len(steps) + 1)]
         ch["by_user"] = all(s["by_user"] for s in steps[first - 1 :])
-    disk = report.get("disk") or {}
-    situation = f"{disk['avail_text']} is free." if disk.get("avail_text") else ""
+    free = free_now_text(report)
+    situation = f"{free} is free." if free else ""
     doc = plan(pid, "ok", steps, notes, question=FREE_QUESTION)
-    return dict(doc, choices=choices, situation=situation)
+    return dict(doc, choices=choices[:SHOWN], more_choices=choices[SHOWN:],
+                situation=situation)  # fmt: skip
 
 
 def cleared_keys():
@@ -419,7 +549,7 @@ def remove_app(app_id, here=""):
         f = sizes.get(path)
         if f and f.get("command"):
             steps.append(step(f"Its cache folder {path}", moved(here, f["command"], "cache", app_id),
-                              f.get("size_bytes"), TO_TRASH, paths=[path]))  # fmt: skip
+                              f.get("frees_bytes"), TO_TRASH, paths=[path]))  # fmt: skip
     others = ", ".join(app.get("shares_package") or [])
     notes = [SUDO if key.startswith("package:") else "", FOLDERS_NOTE,
              f"The same package also holds {others}: it goes with this one." if others else ""]  # fmt: skip
@@ -435,8 +565,8 @@ def possessive(name):
 NO_CACHE = "Worldpoint knows no cache folder that is certainly this app's own."
 CACHE_NOTE = (
     "Close the app first: it writes its cache while it runs. The folder goes to the "
-    "Trash, and its space comes back when the Trash is emptied. The app builds its "
-    "cache again as it is used."
+    "Trash, and its space comes back when the Trash is emptied, and the app builds "
+    "it again as it is used."
 )
 
 
@@ -453,27 +583,34 @@ def clear_cache(app_id, here=""):
         return plan(pid, "unknown-app", notes=[
             "No installed app has this id. The ids are in `worldpoint json apps names`, under apps."])  # fmt: skip
     sizes = {f["path"]: f for f in (doc.get("folders") or [])}
-    steps, total = [], 0
+    steps, total, takes = [], 0, 0
     for path in app.get("folders") or []:
         f = sizes.get(path)
         if f and f.get("command") and f.get("app") == app_id:
             argv = moved(here, f["command"], "cache", app_id)
-            steps.append(step(path, argv, f.get("size_bytes"), TO_TRASH, paths=[path]))  # fmt: skip
-            total = None if total is None or f.get("size_bytes") is None else total + f["size_bytes"]  # fmt: skip
+            # a step's figure is what it frees, where that was measured; the
+            # folder's size is said as a size, in the question (M132)
+            steps.append(step(path, argv, f.get("frees_bytes"), TO_TRASH, paths=[path]))  # fmt: skip
+            total = None if total is None or f.get("frees_bytes") is None else total + f["frees_bytes"]  # fmt: skip
+            # a store written before M132 has no `frees_bytes`, and its
+            # size was another figure: it is not said as a size
+            own = f.get("size_bytes") if "frees_bytes" in f else None
+            takes = None if takes is None or own is None else takes + own
     if not steps:
         return plan(pid, "nothing", notes=[NO_CACHE])
     name = app.get("name") or app_id
-    frees = (
-        f"It frees {units.reading(total)}"
-        if total is not None
-        else "Its space comes back"
-    )
+    if total is not None:
+        frees = f"It frees {units.fine_size(total)}"
+    elif takes is not None:
+        frees = f"It takes {units.fine_size(takes)}. Its space comes back"
+    else:
+        frees = "Its space comes back"
     question = (f"Clear {possessive(name)} cache? {frees} once the Trash is emptied, and "
-                f"{name} builds it again as you use it.{YES_OR_NO}")  # fmt: skip
+                f"the app builds it again as you use it.{YES_OR_NO}")  # fmt: skip
     # the one line said before the question (item 29): the question already
     # says when the space comes back and that the app builds it again
     doc = plan(pid, "ok", steps, [CACHE_NOTE], total, question)
-    return dict(doc, before=f"Close {name} first.")
+    return dict(doc, before=close_first(name))
 
 
 def remove_worldpoint(here):
@@ -579,7 +716,8 @@ def backup_plan(here, dest):
 
 
 GONE = "gone for good"
-EMPTIED = "The Trash was emptied {when}: what was in it then is {gone}."
+EMPTIED_STARTS = "The Trash was emptied "
+EMPTIED = EMPTIED_STARTS + "{when}: what was in it then is {gone}."
 NOT_IN_TRASH = "{name} went to the Trash {when} and is no longer there: it is {gone}."
 TRASH_NOT_READ = (
     "The Trash could not be looked into, so Worldpoint cannot tell whether {name} is "
@@ -636,23 +774,14 @@ KIND_NOTE = {
     "logs": "{name}, cleared {when}, are gone; new ones keep being written.",
     "downloads": "{name}, cleared {when}, can be downloaded again.",
 }
-KIND_SENTENCE = (
-    ("cache", "caches build themselves again when needed"),
-    ("tools", "old tool versions are installed again if a project asks for them"),
-    ("packages", "old package versions can be downloaded again"),
-    ("downloads", "Docker images and models can be downloaded again"),
-    ("webapp", "web apps can be added again from Omarchy's menu"),
-    ("logs", "old system logs are gone, and new ones keep being written"),
-)
 NOTHING_BACK = "There's nothing to bring back."
 NOTHING_CERTAIN = "There's nothing Worldpoint can bring back."
-TRASH_GONE_SINCE = (
-    "The Trash has been emptied since, so what went there is gone for good."
-)
-TRASH_GONE = "What went to the Trash is no longer there, so it is gone for good."
-TRASH_EMPTIED = "What was in the Trash when it was emptied is gone for good."
 LOOK_YOURSELF = "Some of it may still be in a Trash Worldpoint could not look into."
 CANT_TELL_REST = "Worldpoint can't tell whether the rest can be put back."
+# the things gone for good the one sentence names, newest first; the rest
+# are counted (run 7f, item 34: only what is really gone, each with when)
+GONE_MOST = 3
+MORE_GONE = "{count} more {things} that went to the Trash {are} gone for good too."
 
 
 def trash_listing():
@@ -785,27 +914,30 @@ def not_via_trash(words):
 
 
 class Gone:
-    """What cannot come back, gathered by kind for the one sentence, with a
-    note for each thing for when the user asks."""
+    """What cannot come back: a note for each thing, for when the user
+    asks, and the one sentence, which names only what is really gone for
+    good, each with when (run 7f, item 34). What builds itself again or can
+    be downloaded again is in the notes alone: it is not gone, and a list
+    of kinds above an offer to bring something back read as if it were."""
 
     def __init__(self):
-        self.notes, self.kinds = [], set()
+        self.notes, self.kinds, self.lost = [], set(), []
 
     def add(self, kind, note):
         self.kinds.add(kind)
         self.notes.append(note)
+        if kind == "trash" and note not in self.lost:
+            self.lost.append(note)
 
     def sentence(self, nothing):
-        parts = []
-        if "trash" in self.kinds:
-            parts.append(TRASH_GONE)
-        elif "trash-since" in self.kinds:
-            parts.append(TRASH_GONE_SINCE)
-        elif "emptied" in self.kinds:
-            parts.append(TRASH_EMPTIED)
-        said = [words for kind, words in KIND_SENTENCE if kind in self.kinds]
-        if said:
-            parts.append("; ".join(said)[0].upper() + "; ".join(said)[1:] + ".")
+        parts = self.lost[:GONE_MOST]
+        more = len(self.lost) - len(parts)
+        if more:
+            parts.append(MORE_GONE.format(count=more, things="thing" if more == 1 else "things",
+                                          are="is" if more == 1 else "are"))  # fmt: skip
+        if nothing and not self.lost:
+            # with nothing to offer, when the Trash was emptied says why
+            parts += [n for n in self.notes if n.startswith(EMPTIED_STARTS)][:1]
         for kind, words in (("look", LOOK_YOURSELF), ("other", CANT_TELL_REST)):
             if kind in self.kinds:
                 parts.append(words)
@@ -819,10 +951,11 @@ def bring_back(now):
     """What can be brought back of what the recorded cleanups removed (M97):
     a thing still in the Trash, by the Trash's own restore; a removed
     package, by the command that installs it again (the user's to run).
-    Everything else is named as what it is: gone for good, something that
-    comes back by itself, or, for a command Worldpoint does not know,
-    something it cannot vouch for. `summary` says all of that in one
-    sentence, by kind. Newest cleanup first; a thing is planned once."""
+    Everything else is named as what it is in `notes`: gone for good,
+    something that comes back by itself, or, for a command Worldpoint does
+    not know, something it cannot vouch for. `summary` names only what is
+    really gone for good, each thing with when. Newest cleanup first; a
+    thing is planned once."""
     pid = "bring-back-something-i-removed"
     entries, _ = space.read_cleanups()
     in_trash = trash_entries()
@@ -831,9 +964,7 @@ def bring_back(now):
     for e in sorted(entries, key=lambda e: -e["t"]):
         when = when_said(e["t"], now)
         said = [command_words(c) for c in e["commands"]]
-        for i, (command, words) in enumerate(zip(e["commands"], said)):
-            # emptied since: by a newer cleanup, or later in this one
-            since = "emptied" in gone.kinds or any(emptying(w) for w in said[i + 1 :])
+        for command, words in zip(e["commands"], said):
             trashed = trashed_paths(words)
             known = not_via_trash(words)
             if emptying(words):
@@ -845,7 +976,8 @@ def bring_back(now):
                     if path in seen:
                         continue
                     seen.add(path)
-                    trashed_one(path, when, held, steps, gone, since)
+                    cache = a_cache(path, e.get("categories") or ())
+                    trashed_one(path, when, held, steps, gone, cache)
             elif (
                 words[:3] == ["omarchy", "pkg", "drop"]
                 and words[3:]
@@ -905,7 +1037,20 @@ def still_in_trash(in_trash, seen, steps, now):
     return max(len(rest) - TRASH_MOST, 0)
 
 
-def trashed_one(path, when, held, steps, gone, since):
+# the scan's rows that hold nothing but caches
+CACHE_ROWS = ("app-caches", "electron-caches", "aur-cache")
+
+
+def a_cache(path, rows):
+    """Whether what a cleanup moved was a cache: a folder in ~/.cache, or
+    anything from a cleanup of cache rows alone. A cache gone from the Trash
+    builds itself again: it has its note, and is not named as a loss."""
+    home = os.path.expanduser("~").rstrip("/")
+    inside = path.startswith(os.path.join(home, ".cache") + "/")
+    return inside or (bool(rows) and all(r in CACHE_ROWS for r in rows))
+
+
+def trashed_one(path, when, held, steps, gone, cache=False):
     """One path a cleanup moved to the Trash: a step that puts it back, or a
     note saying where it is or that it is gone."""
     name = plain_name(path)
@@ -920,7 +1065,7 @@ def trashed_one(path, when, held, steps, gone, since):
     elif not under_home(path):
         gone.add("look", OTHER_TRASH.format(name=name))
     else:
-        kind = "trash-since" if since else "trash"
+        kind = "trash-cache" if cache else "trash"
         gone.add(kind, NOT_IN_TRASH.format(name=name, when=when, gone=GONE))
 
 
@@ -1006,11 +1151,10 @@ def main(argv=None):
         report = report if isinstance(report, dict) else {}
         if pid == "free-up-space":
             doc = free_up_space(report, here)
+        elif pid == "clean-up-my-downloads":
+            doc = downloads_plan(report, here)
         else:
-            cid, whole = (
-                ("trash", True) if pid == "empty-the-trash" else ("downloads", False)
-            )
-            doc = category_plan(pid, report, cid, whole, here)
+            doc = category_plan(pid, report, "trash")
     elif pid == "remove-an-app-completely":
         doc = remove_app(rest[0] if rest else "", here)
     elif pid == "clear-an-apps-cache":

@@ -220,18 +220,29 @@ def child_names(row, shown):
     9): its biggest folders that read at least 1 on their own (D68), then
     "other" when it does too, share that by largest remainder; a part left
     at 0 is not named."""
+    return " · ".join(text for text, _ in child_parts(row, shown))
+
+
+def child_parts(row, shown):
+    """child_names' parts, each with its folder: [("Code 310", "<home>/n/Code"),
+    ..., ("other 76", "")]. The folder is where the card opens Disktree
+    (run 7f, 24C); "other" has none."""
     picks = [c for c in row["children"][:3] if units.whole_gib(c["bytes"]) != "0"]
     if not picks:
-        return ""
+        return []
     other = row["bytes"] - sum(c["bytes"] for c in picks)
     # a folder's name is data: shown escaped, never as markup (D114)
     names = [names_.shown(os.path.basename(c["path"]) or c["path"]) for c in picks]
+    folders = [os.path.join(row.get("path") or "", c["path"]) for c in picks]
     parts = [c["bytes"] for c in picks]
     if units.whole_gib(other) != "0":
         names.append("other")
+        folders.append("")
         parts.append(other)
     total = (max(shown, 0) + 5) // 10
     shares = units.apportion(parts, total, per=1, keep_nonzero=False)
-    return " · ".join(
-        f"{n} {share}" for n, share in zip(names, shares, strict=True) if share
-    )
+    return [
+        (f"{n} {share}", folder)
+        for n, share, folder in zip(names, shares, folders, strict=True)
+        if share
+    ]

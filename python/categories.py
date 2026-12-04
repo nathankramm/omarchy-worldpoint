@@ -7,7 +7,8 @@ Each returns result()'s fields, among them:
     frees   now · after updates (§6: off `/`'s mount it frees now; on `@` only
             once the snapshots holding it rotate) · n/a
     items   [{path, bytes, ...}] for the report, absolute paths; an offered
-            folder measured alone also has frees_bytes (D99)
+            folder measured alone also has frees_bytes (D99); a path offered
+            one by one also has own_bytes, its own size on disk (M132)
     emptied the folders the row empties and leaves in place (the Trash's
             two): what is in them is its size, never their own blocks. A
             folder that goes whole is listed only when it holds something
@@ -39,8 +40,19 @@ import walk
 GIB = units.GIB
 MIB = 1024**2
 DAY = units.DAY
-BIG_DOWNLOAD = GIB
 OLD_DOWNLOAD = 90 * DAY
+# The old files in Downloads the row lists, largest first (run 7f, item 32):
+# every listed path is one the helper measures, and its request holds 5,000
+# paths for all rows together, so a folder of thousands of small old files
+# must not take them all. The rest are counted, never listed.
+DOWNLOADS_MOST = 200
+# ... and the files with an unusual name it still lists, never offered
+DOWNLOADS_ODD = 4
+# The paths a task or the card offers one by one, whose own size on disk is
+# measured for each (M132): every listed cache folder, and the old files in
+# Downloads a plan can hold (the tick-list's four and the eight after them).
+# The helper measures 400 in all.
+OWN_MOST = {"app-caches": 150, "electron-caches": 150, "downloads": 12}
 UNUSED_MODEL = 60 * DAY
 JOURNAL_KEEP = 500 * MIB  # D23: the report suggests vacuuming down to this
 TIMEOUT = 10
@@ -427,16 +439,35 @@ def mise_folder(path, top):
     return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid()
 
 
-def in_git_work_tree(path, stop):
+def in_git_work_tree(path, stop, seen=None):
+    """Whether a folder from `path`'s up to `stop` holds a .git. `seen`
+    remembers each folder's answer: a walk asks for every file in it."""
+    seen = {} if seen is None else seen
     d = os.path.dirname(path)
+    asked = []
+    found = False
     while d.startswith(stop) and len(d) >= len(stop):
+        if d in seen:
+            found = seen[d]
+            break
+        asked.append(d)
         if os.path.exists(os.path.join(d, ".git")):
-            return True
+            found = True
+            break
         d = os.path.dirname(d)
-    return False
+    for folder in asked:
+        seen[folder] = found
+    return found
 
 
 def downloads(ctx, protected=()):
+    """The files in Downloads nobody has changed for 90 days, whatever their
+    size (run 7f, item 32), largest first: never one in a git work tree,
+    never a protected one. The row's size is what its listed files take
+    together, at most DOWNLOADS_MOST of them. No file is measured by
+    difference (M132): one file is smaller than what a live disk moves by
+    between two passes over it. The first of them get their own size on
+    disk instead (own_paths)."""
     top = userdirs.resolve(ctx.home, "DOWNLOAD")
     items = []
     if top is None:
@@ -452,16 +483,18 @@ def downloads(ctx, protected=()):
         return result("downloads", ctx, bytes=0, reclaimable=0, frees=ctx.frees(top))
     w = walk.Walk(ctx.foreign, lambda p: p)
     w.run(top)
+    in_git = {}
     for path, size in sorted(w.sizes.items()):
         try:
             st = os.stat(path, follow_symlinks=False)
         except OSError:
             continue
-        if not os.path.isfile(path) or os.path.islink(path) or size <= BIG_DOWNLOAD:
+        # a file that takes no space gives none back (M122)
+        if not stat.S_ISREG(st.st_mode) or not size:
             continue
         if ctx.now - st.st_mtime < OLD_DOWNLOAD:
             continue
-        if in_git_work_tree(path, top) or touches(path, protected):
+        if in_git_work_tree(path, top, in_git) or touches(path, protected):
             continue
         item = {"path": path, "bytes": size, "modified": int(st.st_mtime)}
         if filenames.unusual(path):
@@ -469,9 +502,21 @@ def downloads(ctx, protected=()):
             item["unusual"] = True
         items.append(item)
     items.sort(key=lambda i: (-i["bytes"], i["path"]))
-    usual = [i for i in items if not i.get("unusual")]
+    old = [i for i in items if not i.get("unusual")]
+    usual = old[:DOWNLOADS_MOST]
+    more = len(old) - len(usual)
+    odd = [i for i in items if i.get("unusual")][:DOWNLOADS_ODD]
+    listed = sorted(usual + odd, key=lambda i: (-i["bytes"], i["path"]))
     total = sum(i["bytes"] for i in usual)
     n = len(usual)
+    qualifier = f"{n} old file{'s' if n != 1 else ''}" if n else ""
+    note = (
+        "Files untouched for 90 days, whatever their size, largest first. The Trash "
+        "holds them until emptied."
+    )
+    if more:
+        qualifier = f"{n} largest old files"
+        note += f" Only the {n} largest are listed: {more} more old files are not."
     return result(
         "downloads",
         ctx,
@@ -480,13 +525,14 @@ def downloads(ctx, protected=()):
         reclaimable=total,
         frees=ctx.frees(top),
         undo="restore from the Trash until it is emptied",
-        items=items,
-        qualifier=f"{n} file{'s' if n != 1 else ''} over 1 GiB" if n else "",
+        items=listed,
+        qualifier=qualifier,
+        more_files=more,
         commands={
             "dry_run": [["ls", "-l", "--", i["path"]] for i in usual],
             "real": [["gio", "trash", "--", i["path"]] for i in usual],
         },
-        note="Files over 1 GiB untouched for 90 days. The Trash holds them until emptied.",
+        note=note,
     )
 
 
@@ -926,6 +972,15 @@ def paths_of(c):
     ]
 
 
+def own_paths(c):
+    """The row's paths whose own size on disk is measured one by one (M132),
+    in the row's order: only a path the row frees, never an unusual name."""
+    most = OWN_MOST.get(c["id"], 0)
+    frees = set(paths_of(c))
+    listed = [i.get("path") for i in c.get("items") or [] if not i.get("unusual")]
+    return [p for p in listed if p in frees][:most]
+
+
 # Rows measured by path, with the helper on btrfs or natively on ext4 (D69,
 # D76); Docker reports its own figure (D75)
 MEASURED = ("app-caches", "aur-cache", "downloads", "trash", "pacman-cache", "journal",
@@ -961,7 +1016,17 @@ def settle(cats, ctx):
                 c.update(reclaimable=freed, exact=True,
                          measured="native")  # fmt: skip
                 settle_each(c, ctx)
+                settle_own(c)
     return cats
+
+
+def settle_own(c):
+    """On ext4, a path's own size on disk is what the walk counted for it
+    (M132): no compression and no shared extents to see past."""
+    own = set(own_paths(c))
+    for item in c["items"]:
+        if item.get("path") in own and units.whole(item.get("bytes"), 0):
+            item["own_bytes"] = item["bytes"]
 
 
 def settle_each(c, ctx):
@@ -991,9 +1056,22 @@ def apply_exact(cats, exact):
                  measured="helper", now_bytes=e["now_bytes"])  # fmt: skip
         for item in c["items"]:
             one = (e.get("each") or {}).get(item.get("path"))
-            if one is not None:
+            own = (e.get("own") or {}).get(item.get("path"))
+            if one is not None and not above_own(frees_of(c, one), own):
                 item["frees_bytes"] = frees_of(c, one)
+            if own is not None:
+                # its own size on disk: never what deleting it frees (M132)
+                item["own_bytes"] = own
     return cats
+
+
+def above_own(frees, own):
+    """Deleting a path cannot free more than the path holds: a figure above
+    its own size is the disk moving between the two passes it is a
+    difference of (M136). It is left not measured, never cut down to the
+    size: the next measurement settles it. With no own size there is
+    nothing to hold it against."""
+    return own is not None and frees > own
 
 
 def frees_of(c, e):

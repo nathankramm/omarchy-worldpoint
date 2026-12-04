@@ -87,9 +87,11 @@ CHEVRON = " ›"
 PICKS = {
     "clear-an-apps-cache": {
         "title": "Clear an app's cache",
-        "intro": "Pick an app: its cache goes to the Trash, and it builds it again.",
+        "intro": "Pick an app: its cache goes to the Trash, and the app builds it again.",
         "empty_text": "No app has a cache folder Worldpoint is sure is its own.",
         "size": "cache",
+        # a cache's size is what it takes on disk, said so (M132)
+        "says": "takes {size}",
     },
     "remove-an-app-completely": {
         "title": "Remove an app completely",
@@ -362,12 +364,26 @@ def picks_page(apps):
             fit = [a for a in apps if a.get("removable") is True]
         fit.sort(key=lambda a: (a.get(f"{key}_bytes") is None, -(a.get(f"{key}_bytes") or 0),
                                 str(a.get("name", "")).lower()))  # fmt: skip
+        # "not measured" beside a row says something only where another row
+        # has a size: with none measured the list is names alone, each with
+        # the mark every other row of the page has (run 7f)
+        sized = any(a.get(f"{key}_bytes") is not None for a in fit)
         rows = [{"key": f"app:{a['id']}", "name": plain(a.get("name") or a["id"]),
-                 "action": str(a.get(f"{key}_text") or "")} for a in fit]  # fmt: skip
+                 "action": pick_size(a, key, words) if sized else CHEVRON.strip()}
+                for a in fit]  # fmt: skip
         out[row_id] = {"title": words["title"], "intro": words["intro"],
                        "rows": rows[: ROWS_PER_TAB - 3], "another": ANOTHER + CHEVRON,
                        "empty_text": "" if rows else words["empty_text"]}  # fmt: skip
     return out
+
+
+def pick_size(app, key, words):
+    """A picking row's size in the join's words: "takes 1.2 GiB" where the
+    row's words say how a measured size reads, else the words alone."""
+    text = str(app.get(f"{key}_text") or "")
+    if app.get(f"{key}_bytes") is not None and words.get("says"):
+        return words["says"].format(size=text)
+    return text
 
 
 def stored_apps():

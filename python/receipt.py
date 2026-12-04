@@ -18,9 +18,13 @@ never reads, adds or writes a figure.
 
 One receipt at a time, one line for each: a second `done` is refused, and so
 is one that comes more than two hours after its start. Once the line is
-written, the rows the cleanup touched are measured again in the background
-(the Space engine's `rescan`, M90), so the card does not go on showing what
-was just cleaned. Nothing else is written, and nothing is ever removed.
+written, what the cleanup changed is marked as changed at once
+(changed.json, M124): the rows it emptied, the folders and files it moved,
+and the Trash when something went there. Then those rows are measured again
+in the background (the Space engine's `rescan`, M90). Until that is done
+the card, the report and every plan leave them out: nothing is offered
+again at the size it had before. Nothing else is written, and nothing is
+ever removed.
 """
 
 import datetime
@@ -36,6 +40,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 
 import categories
+import changed
 import disk_space as space
 import mounts
 import units
@@ -48,9 +53,9 @@ OPEN = "receipt-open.json"
 PLANNED = {"empty-the-trash": "trash", "clean-up-my-downloads": "downloads",
            "clear-an-apps-cache": "app-caches", "remove-an-app-completely": "apps",
            "free-up-space": ""}  # fmt: skip
-# a plan whose steps are ticked one by one (run 7e, item 30): naming none
-# is never "all of them"
-TICKED = ("free-up-space",)
+# a plan whose steps are ticked one by one (run 7e, item 30; Downloads
+# since run 7f, item 32): naming none is never "all of them"
+TICKED = ("free-up-space", "clean-up-my-downloads")
 # a task whose parts are the scan's rows and their folders
 SCANNED = ("disk-cleanup",)
 # a task whose parts are the unused apps Worldpoint offers
@@ -160,12 +165,39 @@ def tenth(size):
     return f"{tenths // 10}.{tenths % 10}"
 
 
-def remeasure(names):
+def mark_changed(ran, task, now):
+    """What this cleanup changed, kept at once (M124); returns the scan's
+    rows to measure again: those changed whole, and any that lists a moved
+    folder or file. A part's row is the plan's own where it names one, else
+    the row the task is filed under."""
+    ids = {cid for cid, _ in categories.LABELS}
+    parts = [(PLANNED.get(task) or p["name"], [shlex.split(c) for c in p["commands"]],
+              p["paths"]) for p in ran]  # fmt: skip
+    whole, paths = changed.marks(parts, ids)
+    again = set(whole)
+    scan = space.load_state(space.state_file("scan.json")) or {}
+    for c in scan.get("categories") or []:
+        if isinstance(c, dict) and paths & {
+            i.get("path") for i in c.get("items") or []
+        }:
+            again.add(c.get("id"))
+    if whole or paths:
+        with space.state_lock():
+            doc = changed.noted(space.changed_marks(), whole, paths, now)
+            space.write_json(space.state_file(changed.NAME), doc)
+    return again & ids
+
+
+def remeasure(rows):
     """The scan's rows this cleanup touched, measured again, detached: the
     receipt has been given and does not wait for it. Under the tests it is
     waited for, so they can read what it wrote."""
-    rows = sorted({cid for cid, _ in categories.LABELS} & set(names))
-    if not rows:
+    rows = sorted(rows)
+    # (the suite may leave it out, to read the marks before any re-measure)
+    held = os.environ.get("WORLDPOINT_TESTING") == "1" and os.environ.get(
+        "WORLDPOINT_TEST_NO_REMEASURE"
+    )
+    if not rows or held:
         return
     engine = os.path.join(os.path.dirname(os.path.abspath(__file__)), "disk_space.py")
     argv = [sys.executable, engine, "rescan", "--only", ",".join(rows)]
@@ -246,16 +278,23 @@ def done(task, what, now):
         os.close(fd)
     space.write_json(space.state_file(OPEN), {**doc, "done": True})
     freed, measured = after - before, all(p["size_bytes"] is not None for p in ran)
-    remeasure(names)
+    remeasure(mark_changed(ran, task, now))
     emptied = any(shlex.split(c)[:3] == ["gio", "trash", "--empty"] for c in commands)
-    text = sentence(
-        before, after, expected, measured, [to_trash(p) for p in ran], emptied
-    )
+    trashed = [to_trash(p) for p in ran]
+    text = sentence(before, after, expected, measured, trashed, emptied)
+    if all(trashed):
+        # nothing was freed yet, and nothing was meant to be: no figures to
+        # read as a failure (run 7f, item 33)
+        return say("written", text, before_text="", after_text="", freed_text="",
+                   expected_text="")  # fmt: skip
     return say("written", text, before_text=f"{tenth(before)} GiB", after_text=f"{tenth(after)} GiB",
                freed_text=units.reading(freed), expected_text=units.reading(expected) if measured else "")  # fmt: skip
 
 
-MOVED = "Moved to the Trash. The space comes back when you empty the Trash."
+MOVED = (
+    "Moved to the Trash: you can bring it back until the Trash is emptied. The space "
+    "comes back when you empty the Trash."
+)
 SOME_MOVED = "What went to the Trash frees its space when you empty the Trash."
 UNSIZED = " Worldpoint hadn't measured its size."
 

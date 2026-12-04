@@ -75,6 +75,9 @@ Item {
     // there, what grew this week beside its app's use (M61). Every order is
     // made by the store; nothing sorts here.
     property var caches: null
+    // whether Disktree is there to open, by the engine: a folder is a link
+    // into it only then (run 7f, 24C)
+    readonly property bool disktree: hc.live && hc.doc.disktree === true
     property string cacheSort: "size"
     readonly property var cacheRows: hc.caches ? (hc.cacheSort === "last" ? hc.caches.last : hc.cacheSort === "grown" && hc.caches.grown ? hc.caches.grown : hc.caches.size) : []
     // an order's own words under the list, else the list's
@@ -149,6 +152,9 @@ Item {
     // it reads as "free", not as an empty track (D49).
     readonly property color freeFill: hc.readable(foreground, 1.9, 0.1)
     readonly property int rowHeight: Math.ceil(bodyMetrics.height) + Style.space(7)
+    // the least room between a row's two sides (CardStyle.sideGap, its copy:
+    // this card is painted from its own properties)
+    readonly property int sideGap: Style.space(16)
     // The Trend rows' label column: as wide as the longest label (pixels).
     readonly property real trendLabelWidth: {
         let rows = trendDoc ? trendDoc.rows : [];
@@ -162,10 +168,19 @@ Item {
         return Model.colourOf(name, Commons.Color, hc.themePalette);
     }
     // A role for text: "muted" text takes the contrast-checked dim colour,
-    // since the theme's muted token is meant for graphics and is too faint.
+    // since the theme's muted token is meant for graphics and is too faint;
+    // a level's colour goes through asText.
     function textRole(name) {
-        return name === "muted" ? hc.muted : hc.role(name);
+        return name === "muted" ? hc.muted : hc.asText(hc.role(name));
     }
+    // A level's colour as text (M32, M138): itself where it reads at 4.5:1
+    // on the surface, else moved toward the text colour only as far as it
+    // needs (the raw red fell to 3.05:1 on Nord). Bars, lines and dots keep
+    // the raw colour: graphics need 3:1.
+    function asText(c) {
+        return hc.opaque(Contrast.readableToward(c, hc.foreground, hc.surface, 4.5));
+    }
+    readonly property color urgentText: hc.asText(Commons.Color.urgent)
     function faint(c, alpha) {
         return Qt.rgba(c.r, c.g, c.b, alpha);
     }
@@ -342,7 +357,7 @@ Item {
         property string unit: hc.glance ? hc.glance.hero_unit : ""
         property string caption: hc.glance ? hc.glance.hero_caption : ""
         property string rightText: hc.level ? hc.level.word : ""
-        property color rightColour: hc.role(hc.level ? hc.level.colour : "muted")
+        property color rightColour: hc.textRole(hc.level ? hc.level.colour : "muted")
         property bool rightIsWord: true
         // with no number (before the first scan) this muted line takes the
         // number's place: never a lone "—" (D68)
@@ -350,9 +365,13 @@ Item {
         // a link beside the right-hand text, and what a click on it asks for
         property string linkText: ""
         signal linkActivated
+        // The right side has a line to itself, under the figure, when the
+        // two sides would come closer than the gap ("148.4 GiB used of 951.9
+        // GiB" beside "Scan now › scanned yesterday 23:36", plan §30).
+        readonly property bool stacked: hc.live && hero.number !== "" && heroRow.width + hc.sideGap + heroSide.width > hero.width
         width: parent ? parent.width : hc.cardWidth
         // without a card the line wraps (an engine error must be read whole)
-        height: hc.live ? Math.ceil(displayMetrics.height) : fallbackLine.implicitHeight
+        height: !hc.live ? fallbackLine.implicitHeight : Math.ceil(displayMetrics.height) + (hero.stacked ? Math.ceil(captionMetrics.height) : 0)
 
         CardText {
             id: fallbackLine
@@ -395,27 +414,30 @@ Item {
             }
         }
 
-        CardCaption {
-            id: heroRight
+        Row {
+            id: heroSide
             visible: hc.live
             anchors.right: parent.right
-            // on the hero number's baseline (pixels: the number is in the Row)
-            y: heroRow.y + heroNumber.y + heroNumber.baselineOffset - baselineOffset
-            text: hero.rightText
-            color: hero.rightColour
-            font.bold: hero.rightIsWord
-            font.letterSpacing: hero.rightIsWord ? 1.5 : 0
-        }
+            // on the hero number's baseline (pixels: the number is in its
+            // own Row), or on the line under the figure
+            y: hero.stacked ? Math.ceil(displayMetrics.height) : heroRow.y + heroNumber.y + heroNumber.baselineOffset - heroRight.baselineOffset
+            spacing: Style.space(10)
 
-        // "Scan now ›" beside "scanned …" (M91): the way to scan again once
-        // a scan exists
-        CardLink {
-            visible: hc.live && hero.linkText !== "" && hero.number !== ""
-            anchors.right: heroRight.left
-            anchors.rightMargin: Style.space(10)
-            anchors.baseline: heroRight.baseline
-            text: hero.linkText
-            onActivated: hero.linkActivated()
+            // "Scan now ›" beside "scanned …" (M91): the way to scan again
+            // once a scan exists
+            CardLink {
+                visible: hero.linkText !== "" && hero.number !== ""
+                anchors.baseline: heroRight.baseline
+                text: hero.linkText
+                onActivated: hero.linkActivated()
+            }
+            CardCaption {
+                id: heroRight
+                text: hero.rightText
+                color: hero.rightColour
+                font.bold: hero.rightIsWord
+                font.letterSpacing: hero.rightIsWord ? 1.5 : 0
+            }
         }
     }
 
@@ -569,6 +591,9 @@ Item {
         property string value: ""
         property color labelColour: hc.foreground
         property color valueColour: hc.foreground
+        // a sign after the value, part of the right side (a row that opens
+        // a page: "›")
+        property string mark: ""
         property bool track: false
         property real fill: 0
         property color fillColour: Commons.Color.accent
@@ -577,7 +602,7 @@ Item {
         Row {
             id: rowLabel
             y: Style.space(2)
-            width: rowValue.x - Style.space(12)
+            width: rowValue.x - hc.sideGap
             spacing: Style.space(10)
             clip: true
 
@@ -597,13 +622,22 @@ Item {
                 elide: Text.ElideRight
             }
         }
-        CardText {
+        Row {
             id: rowValue
-            x: parent.width - implicitWidth
+            x: parent.width - width
             y: rowLabel.y
-            text: barRow.value
-            color: barRow.valueColour
-            tabular: true
+            spacing: Style.space(4)
+
+            CardText {
+                text: barRow.value
+                color: barRow.valueColour
+                tabular: true
+            }
+            CardText {
+                visible: barRow.mark !== ""
+                text: barRow.mark
+                color: barRow.valueColour
+            }
         }
         BarTrack {
             visible: barRow.track
@@ -630,7 +664,7 @@ Item {
         CardCaption {
             width: parent.width
             text: warn.warning.fact
-            color: warn.warning.colour === "urgent" ? Commons.Color.urgent : hc.foreground
+            color: warn.warning.colour === "urgent" ? hc.urgentText : hc.foreground
             elide: Text.ElideRight
         }
         // the Glance (passive) says what a click on the bar does instead (D131)
@@ -676,7 +710,7 @@ Item {
             topPadding: Style.space(5)
             width: parent.width
             text: hc.staleText
-            color: hc.opaque(Contrast.readableToward(Commons.Color.urgent, hc.foreground, hc.surface, 4.5))
+            color: hc.urgentText
             elide: Text.ElideRight
         }
 
@@ -752,19 +786,13 @@ Item {
 
         BarRow {
             y: Style.space(12)
-            width: unusedChevron.x - Style.space(4)
+            width: parent.width
             height: hc.rowHeight
             label: hc.unused ? hc.unused.row.label : ""
             value: hc.unused ? hc.unused.row.value_text : ""
+            mark: "›"
             labelColour: unusedEntry.enabled ? hc.foreground : hc.muted
-            valueColour: unusedChevron.color
-        }
-        CardText {
-            id: unusedChevron
-            x: parent.width - implicitWidth
-            y: Style.space(12) + Style.space(2)
-            text: "›"
-            color: !unusedEntry.enabled ? hc.muted : unusedArea.containsMouse ? Commons.Color.accent : hc.foreground
+            valueColour: !unusedEntry.enabled ? hc.muted : unusedArea.containsMouse ? Commons.Color.accent : hc.foreground
         }
         MouseArea {
             id: unusedArea
@@ -796,7 +824,7 @@ Item {
                 topPadding: Style.space(5)
                 width: parent.width
                 text: hc.staleText
-                color: Commons.Color.urgent
+                color: hc.urgentText
                 elide: Text.ElideRight
             }
 
@@ -898,6 +926,7 @@ Item {
                 surface: hc.surface
                 fontFamily: hc.fontFamily
                 colourOf: hc.role
+                textOf: hc.asText
                 faint: hc.faint
             }
 
@@ -1145,15 +1174,27 @@ Item {
                 id: cacheRow
                 required property var modelData
                 readonly property string appPage: cacheRow.modelData.page
+                // the folder opens in Disktree where its row has the command
+                readonly property bool opens: hc.disktree && cacheRow.modelData.open !== undefined && cacheRow.modelData.open.length > 0
                 width: caches_.width
                 height: Style.space(8) + hc.rowHeight + Math.ceil(captionMetrics.height)
 
                 CardText {
                     id: cacheName
                     y: Style.space(8)
-                    width: cacheSize.x - Style.space(12)
+                    width: Math.min(implicitWidth, cacheSize.x - hc.sideGap)
                     text: cacheRow.modelData.name
+                    font.underline: cacheNameArea.containsMouse
                     elide: Text.ElideMiddle
+
+                    MouseArea {
+                        id: cacheNameArea
+                        anchors.fill: parent
+                        enabled: cacheRow.opens
+                        hoverEnabled: cacheRow.opens
+                        cursorShape: cacheRow.opens ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: hc.actionRequested("disktree", cacheRow.modelData.open)
+                    }
                 }
                 CardText {
                     id: cacheSize
@@ -1186,7 +1227,7 @@ Item {
                 CardCaption {
                     anchors.right: parent.right
                     anchors.baseline: cacheApp.baseline
-                    width: Math.min(implicitWidth, parent.width - cacheApp.width - Style.space(12))
+                    width: Math.min(implicitWidth, parent.width - cacheApp.width - hc.sideGap)
                     horizontalAlignment: Text.AlignRight
                     text: cacheRow.modelData.last_text
                     elide: Text.ElideRight
@@ -1264,7 +1305,7 @@ Item {
                 CardText {
                     id: appName
                     y: Style.space(10)
-                    width: appSize.x - Style.space(12)
+                    width: appSize.x - hc.sideGap
                     text: unusedApp.modelData.name
                     font.underline: appNameArea.containsMouse
                     elide: Text.ElideRight
@@ -1288,7 +1329,7 @@ Item {
                 }
                 CardCaption {
                     anchors.top: appName.bottom
-                    width: keep.x - Style.space(12)
+                    width: keep.x - hc.sideGap
                     text: unusedApp.modelData.reason_text || ""
                     elide: Text.ElideRight
                 }
@@ -1399,6 +1440,9 @@ Item {
             Column {
                 id: urow
                 required property var modelData
+                // its sub-line in parts, each folder a link into Disktree:
+                // the engine gives them only while Disktree is installed
+                readonly property var subParts: !urow.modelData.dim && urow.modelData.sub_parts ? urow.modelData.sub_parts : []
                 width: used_.width
                 spacing: 0
 
@@ -1422,7 +1466,7 @@ Item {
                 }
 
                 CardCaption {
-                    visible: text !== ""
+                    visible: text !== "" && urow.subParts.length === 0
                     leftPadding: Style.space(18)
                     topPadding: Style.space(3)
                     bottomPadding: Style.space(2)
@@ -1430,6 +1474,50 @@ Item {
                     text: urow.modelData.dim ? "" : urow.modelData.sub
                     elide: Text.ElideRight
                     tabular: true
+                }
+
+                // the same line, each folder a link (24C): the hand, the
+                // underline and the accent on hover say so
+                Row {
+                    visible: urow.subParts.length > 0
+                    leftPadding: Style.space(18)
+                    topPadding: Style.space(3)
+                    bottomPadding: Style.space(2)
+                    width: parent.width
+                    clip: true
+                    spacing: Style.space(5)
+
+                    Repeater {
+                        model: urow.subParts
+
+                        Row {
+                            id: subPart
+                            required property var modelData
+                            readonly property bool opens: subPart.modelData.argv.length > 0
+                            spacing: Style.space(5)
+
+                            CardCaption {
+                                visible: text !== ""
+                                text: subPart.modelData.lead
+                                tabular: true
+                            }
+                            CardCaption {
+                                text: subPart.modelData.text
+                                tabular: true
+                                color: subPartArea.containsMouse ? Commons.Color.accent : hc.muted
+                                font.underline: subPartArea.containsMouse
+
+                                MouseArea {
+                                    id: subPartArea
+                                    anchors.fill: parent
+                                    enabled: subPart.opens
+                                    hoverEnabled: subPart.opens
+                                    cursorShape: subPart.opens ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: hc.actionRequested("disktree", subPart.modelData.argv)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1503,7 +1591,7 @@ Item {
 
                     Row {
                         x: stepNumber.width + Style.space(8)
-                        width: copyLink.x - x - Style.space(12)
+                        width: copyLink.x - x - hc.sideGap
                         spacing: Style.space(7)
                         clip: true
 
@@ -1589,7 +1677,7 @@ Item {
         CardCaption {
             width: parent.width
             text: hc.setupMessage.text
-            color: hc.setupMessage.urgent ? Commons.Color.urgent : hc.muted
+            color: hc.setupMessage.urgent ? hc.urgentText : hc.muted
             wrapMode: Text.Wrap
         }
         CardDivider {
@@ -1699,7 +1787,7 @@ Item {
             CardCaption {
                 anchors.left: parent.left
                 anchors.right: footerAction.left
-                anchors.rightMargin: Style.space(12)
+                anchors.rightMargin: hc.sideGap
                 anchors.bottom: parent.bottom
                 text: hc.pageFooter.left
                 elide: Text.ElideRight

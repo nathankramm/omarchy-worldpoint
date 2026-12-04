@@ -46,11 +46,13 @@ The plan's `state` is `ok` when there is something to clean. Then:
 
 - `situation` is one sentence on how much is free.
 - `question` is the one question to ask, word for word.
-- `choices` is the list to tick, largest first. Each has a `label` (what it
-  is and its size, in plain words), a `description` (what happens), its
-  `commands` (the exact lines it runs, for when the user asks), `parts`
-  (the numbers of its steps) and `by_user` (it asks for the password, so
-  the user runs it).
+- `choices` is the list to tick: at most four, the biggest first. Each has
+  a `label` (what it is and its size, in plain words), a `description`
+  (what happens), its `commands` (the exact lines it runs, for when the
+  user asks), `parts` (the numbers of its steps) and `by_user` (it asks for
+  the password, so the user runs it).
+- `more_choices` is the next ones down, in the same form: only for when
+  the user asks for the smaller ones.
 - `steps` holds every command, numbered from 1 in the order they run: each
   step's `command`, exactly as it is to be run, and `by_user`.
 - `notes` is what the plan leaves out and why: say a note only when the
@@ -68,11 +70,17 @@ says and stop. Ask nothing: there is nothing to tick.
    the plan's `question` as one tick-list of the `choices`: each choice's
    `label` and `description`, nothing else. No commands, no table, no
    figure that is not in a label. Put nothing else before the list.
-2. **One screen.** Where your tool takes at most four options in one
-   question (Claude Code's multiple choice), put the choices in groups of
-   four, in the plan's order, as several questions on the one screen, each
-   with the plan's `question` as its text. Let the user tick any number,
-   none included.
+   "Empty the Trash" says in its `description` that it also empties what
+   this list moves there: keep that sentence whole.
+2. **One form, every time.** Where your tool has a tick box (Claude Code's
+   multiple choice), use it: one question, the plan's `question` as its
+   text, the `choices` as its options, any number tickable, none included.
+   Where it has none, number the choices and ask for the numbers. Never
+   two questions, and never a second page: `choices` is one page.
+   Afterwards say the note that smaller ones are left out, when the plan
+   has it, as it is. Only if the user then asks for them, show
+   `more_choices` the same way, four at a time; what they tick there runs
+   with the rest.
 3. **Nothing ticked is a no.** Say that nothing was cleaned, and stop: run
    nothing, not even the receipt.
 4. **After the ticks, run only their steps.** First `before_command`. Then,

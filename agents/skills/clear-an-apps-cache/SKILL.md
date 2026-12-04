@@ -33,7 +33,8 @@ a file, what this prints:
 `apps cached` has, under `apps`, the apps that have a cache folder of
 their own, the largest cache first: each one's `id`, `name`, `last_text`
 (when it was last opened), its cache as `cache_text`, and `folders`, each
-folder's `path` and `size_text`. Where the app was picked in the card,
+folder's `path` and `size_text`. These are sizes: what the cache takes on
+disk, never what clearing it frees. Where the app was picked in the card,
 `chosen` is its id and `apps` holds that app alone. An app that is not
 there has no cache folder Worldpoint is sure of: there is nothing of its
 to clear.
@@ -53,7 +54,7 @@ which app, then this prints its plan. It changes nothing:
 The plan's `state` is `ok` when there is something to do. Then `question`
 is the one question to ask, in Worldpoint's words, and `steps` holds what
 will run: each step's `text`, its `command` (the exact line to run), its
-`size_text` where Worldpoint measured it, and its `undo`. A step whose
+`size_text` (what it frees) where Worldpoint measured that, and its `undo`. A step whose
 `by_user` is true asks for the password: the user runs it, not you.
 `notes` is what to tell the user. `receipt` has two more commands of
 Worldpoint's own, `before_command` and `after_command`: they note free
@@ -64,8 +65,10 @@ space or work out what was freed.
 says and stop. Ask nothing: there is nothing to say yes to.
 
 There is one step for each folder that is certainly the app's own; its
-`text` is the folder. `total_text` is what they come to. `before` is the
-one line to say before the question.
+`text` is the folder. `total_text` is what they free together, where
+Worldpoint measured that; where it is empty, say no figure for what is
+freed: the receipt says what happened. `before` is the one line to say
+before the question.
 
 ## Its own rules
 
@@ -76,8 +79,8 @@ one line to say before the question.
 2. **Only the folders in the plan.** A folder whose name merely looks like
    the app's is not in it, and is not touched. Never clear the whole cache
    folder of the account.
-3. **The app must be closed.** Say the plan's `before` line ("Close
-   Chromium first."), and nothing else before the question: the question
+3. **The app must be closed.** Say the plan's `before` line ("Close the
+   Chromium app first."), and nothing else before the question: the question
    already says when the space comes back and that the app builds its
    cache again.
 4. **Ask the plan's `question`, word for word, once.** It is the only

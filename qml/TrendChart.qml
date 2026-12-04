@@ -24,6 +24,11 @@ Item {
     }
     // the card's faint(colour, alpha), passed in as colourOf is
     required property var faint
+    // the card's asText(colour): a level's colour as a label reads at 4.5:1
+    // (M138); its line, the band and the dot keep the raw colour
+    property var textOf: function (colour) {
+        return colour;
+    }
 
     readonly property var points: chart ? chart.points : []
     readonly property int labelSize: Style.font.caption - 1
@@ -67,7 +72,7 @@ Item {
             x: Style.space(4)
             anchors.verticalCenter: parent.verticalCenter
             text: tc.chart ? tc.chart.band.text : ""
-            color: Commons.Color.urgent
+            color: tc.textOf(Commons.Color.urgent)
         }
     }
 
@@ -110,7 +115,7 @@ Item {
                 x: Style.space(4)
                 y: -implicitHeight - 1
                 text: level.modelData.text
-                color: level.tint
+                color: tc.textOf(level.tint)
             }
         }
     }

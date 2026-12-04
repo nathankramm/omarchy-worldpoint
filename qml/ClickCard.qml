@@ -260,6 +260,9 @@ Item {
             width: parent.width
             cardStyle: card.cardStyle
             doc: card.appDoc
+            disktree: card.spaceDoc !== null && card.spaceDoc.disktree === true
+            // a folder of the app's, in Disktree: the Space half's own action
+            onOpenRequested: argv => card.actionRequested("disktree", argv)
             onBackRequested: card.appPage = ""
             onActionRequested: (verb, arg) => card.appActionRequested(verb, arg)
         }

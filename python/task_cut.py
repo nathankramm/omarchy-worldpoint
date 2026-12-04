@@ -125,13 +125,6 @@ def least_used(apps):
     return known + sorted((a for a in apps if not known_time(a)), key=by_name)
 
 
-def most_used(apps):
-    """Most time in the last 90 days first; time unknown last, by name."""
-    known = sorted((a for a in apps if known_time(a)),
-                   key=lambda a: (-a["window_ms"], *by_name(a)))  # fmt: skip
-    return known + sorted((a for a in apps if not known_time(a)), key=by_name)
-
-
 def largest_cache(apps):
     """Largest measured cache first; one not measured after them, by name."""
     known = [a for a in apps if isinstance(a.get("cache_bytes"), int)]
@@ -193,7 +186,7 @@ def cut_details(doc, apps, out):
               "size_text", "cache_text", "removal_text")  # fmt: skip
     sizes = {f.get("path"): f.get("size_text", "") for f in dicts(doc.get("folders"))}
     rows = [
-        dict(pick(a, fields), folders=own_folders(a, sizes)) for a in most_used(apps)
+        dict(pick(a, fields), folders=own_folders(a, sizes)) for a in least_used(apps)
     ]
     out["count"] = len(apps)
     return capped(out, "apps", rows, DETAIL_ROWS)

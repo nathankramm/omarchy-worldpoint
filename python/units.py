@@ -117,22 +117,39 @@ def reading(size, floor=False):
     return gib(size, floor)
 
 
-MB = 10**6
+MIB = 2**20
 
 
 def task_size(size):
     """A size in a task's own words: from 1 GiB as reading() has it, and
-    under it in MB (10^6), so a task never says "under 0.1 GiB": one
-    decimal under 10 MB ("0.1 MB"), whole MB above ("12 MB"), rounded half
-    up. The card's own words stay in GiB."""
-    if size >= GIB:
+    under it in MiB (2^20, the unit beside GiB: never MB, M133), so a task
+    never says "under 0.1 GiB": one decimal under 10 MiB ("8.8 MiB"),
+    whole MiB above ("12 MiB"), rounded half up; what would read "1024
+    MiB" reads as GiB. The card's own words stay in GiB, but for what
+    fine_size() reads."""
+    wholes = (size + MIB // 2) // MIB
+    if size >= GIB or wholes >= 1024:
         return reading(size)
-    tenths = (size * 10 + MB // 2) // MB
+    tenths = (size * 10 + MIB // 2) // MIB
     if size and tenths == 0:
-        return "under 0.1 MB"
+        return "under 0.1 MiB"
     if tenths < 100:
-        return f"{tenths // 10}.{tenths % 10} MB"
-    return f"{(size + MB // 2) // MB} MB"
+        return f"{tenths // 10}.{tenths % 10} MiB"
+    return f"{wholes} MiB"
+
+
+# a nonzero size under the least the card names in MiB (M134)
+UNDER_MIB = "under 1 MiB"
+
+
+def fine_size(size):
+    """A measured size where the card and the stored apps list things one
+    by one (a cache folder, an app's cache, an app's installed size; M134):
+    as task_size() has it, so "41 MiB" and never "under 0.1 GiB" for a
+    figure that was measured; a nonzero size under 1 MiB reads UNDER_MIB."""
+    if 0 < size < MIB:
+        return UNDER_MIB
+    return task_size(size)
 
 
 def whole_gib(size):

@@ -297,7 +297,7 @@ def with_sizes(rows, today):
         if row["kind"] == "package":
             size = package_size(row["package"])
             row = dict(row, size_bytes=size, size_command=size_command(row["package"]),
-                       size_text=units.reading(size) if size is not None else "size unknown")  # fmt: skip
+                       size_text=units.fine_size(size) if size is not None else "size unknown")  # fmt: skip
         else:
             row = dict(row, size_bytes=None, size_command="", size_text="launcher")
         out.append(row)

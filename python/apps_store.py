@@ -26,9 +26,13 @@ rules, each pinned by tests/test_apps_store.py and the oracle:
               with why: never a guess.
   J2 time     the owner's time as the Time engine gives it, unknown included.
               A folder with no owner has no time.
-  J3 size     only what the Space engine measured for that folder alone
-              (its `frees_bytes`); "not measured" otherwise. Never a sum of
-              unmeasured parts, never an estimate.
+  J3 size     a folder's size is its own size on disk, as the Space engine
+              measured that folder alone (its `own_bytes`, M132); "not
+              measured" otherwise. What deleting it frees is another figure,
+              kept beside it (`frees_bytes`, D99) and never shown as its
+              size. Never a sum of unmeasured parts, never an estimate.
+              Every size here reads in MiB under 1 GiB (units.fine_size,
+              M134): never "under 0.1 GiB" for a figure that was measured.
   J4 written  apps.json is written atomically, 0600 in a 0700 folder, and
               only when its content changed.
   J6 caches   Cleanup's list of cache folders (the v1 additions' 2): each
@@ -43,7 +47,8 @@ rules, each pinned by tests/test_apps_store.py and the oracle:
               other's cause. A folder's growth is its measured size now less
               its measured size at the last scan before this week began
               (cache-sizes.json, this store's own record of each scan's
-              measured sizes, kept GROWTH_KEEP_DAYS days). No such scan, or
+              measured sizes, kept GROWTH_KEEP_DAYS days; a record from
+              before M132 held what deleting freed, and is not read). No such scan, or
               a size not measured then or now: nothing is said of that
               folder. The app is named only by J1's exact match; its time is
               the Time engine's "this week", the same window.
@@ -86,7 +91,9 @@ PLUGIN = os.path.dirname(HERE)
 APPS_JSON = f"{PLUGIN}/bin/worldpoint apps-json"
 INTRO = (
     "Each cache folder the disk part offers, the app it belongs to, and how much "
-    "that app was used. A folder is matched to an app only by an id the app "
+    "that app was used. Takes is the folder's own size on disk; Frees is what "
+    "moving it away gives back, where that was measured too. A folder is matched "
+    "to an app only by an id the app "
     "declares (its launcher file's id or its window class); anything else is "
     f"unknown, never a guess. Exact values: `{APPS_JSON}`."
 )
@@ -170,8 +177,10 @@ def named_folder(row_id, path):
 def folder_row(row_id, item, one, two, by_id):
     path = item["path"]
     name = os.path.basename(named_folder(row_id, path)).lower()
-    size = item.get("frees_bytes")
+    size = item.get("own_bytes")
     size = size if units.whole(size, 0) else None
+    frees = item.get("frees_bytes")
+    frees = frees if units.whole(frees, 0) else None
     out = {
         "path": path,
         "row": row_id,
@@ -185,7 +194,10 @@ def folder_row(row_id, item, one, two, by_id):
         "window_text": "",
         "week_text": "",
         "size_bytes": size,
-        "size_text": units.reading(size) if size is not None else NOT_MEASURED,
+        "size_text": units.fine_size(size) if size is not None else NOT_MEASURED,
+        # what moving it away frees, where that was measured too (D99)
+        "frees_bytes": frees,
+        "frees_text": units.fine_size(frees) if frees is not None else NOT_MEASURED,
         "command": list(item.get("real") or []),
     }
     app = by_id.get(out["app"])
@@ -215,6 +227,8 @@ def join(apps, rows):
 # ---- J7: what grew this week, beside its app's use this week ------------------------
 
 SIZES_NAME = "cache-sizes.json"
+# what the record's sizes are: each folder's own size on disk (M132)
+SIZES_KIND = "own"
 GROWTH_KEEP_DAYS = 35
 GROWN_FLOOR = units.GIB // 10  # the least a size can read as: "0.1 GiB"
 GROWN = "Grown"
@@ -239,8 +253,20 @@ def read_sizes():
     each scan, or {} when there is none it can read."""
     try:
         with open(sizes_path(), encoding="utf-8") as f:
-            scans = json.load(f)["scans"]
-    except (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError):
+            doc = json.load(f)
+        scans = doc["scans"]
+        if doc.get("kind") != SIZES_KIND:
+            # an older record held what deleting each folder freed: another
+            # figure, never compared with a size
+            return {}
+    except (
+        OSError,
+        UnicodeDecodeError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ):
         return {}
     out = {}
     for t, sizes in scans.items() if isinstance(scans, dict) else ():
@@ -351,11 +377,25 @@ def cache_row(f, home, pages):
     pid = page_id("app", f["app"]) if f["app"] else ""
     return {
         "name": names.shown(short),
+        # the folder in Disktree: the card shows the link only while
+        # Disktree is installed (run 7f, 24C)
+        "open": open_in_disktree(path),
         "app_text": f["app_name"] if f["app"] else UNKNOWN,
         "last_text": f["last_text"] if f["app"] else "",
         "size_text": f["size_text"],
         "page": pid if pid in pages else "",
     }
+
+
+def open_in_disktree(path):
+    """The command that opens Disktree on a folder, as the Space card's own
+    links have it (M72); [] for anything but a plain absolute path."""
+    plain = (
+        isinstance(path, str)
+        and path.startswith("/")
+        and os.path.normpath(path) == path
+    )
+    return ["disktree", path] if plain else []
 
 
 def grown_row(f, home, pages):
@@ -451,7 +491,7 @@ def size_row(app, sizes):
         return {"label": SIZE, "value": UNKNOWN, "sub": ""}
     size = sizes(packages[0])
     return {"label": SIZE, "sub": f"package {packages[0]}",
-            "value": units.reading(size) if size is not None else UNKNOWN}  # fmt: skip
+            "value": units.fine_size(size) if size is not None else UNKNOWN}  # fmt: skip
 
 
 def settings_folders(apps, config):
@@ -482,14 +522,16 @@ def space_part(app, folders, sizes, settings=None):
     mine = [f for f in folders if f["app"] == app["id"]]
     for f in mine[:PAGE_FOLDERS]:
         rows.append(
-            {"label": CACHE, "value": f["size_text"], "sub": names.shown(f["path"])}
-        )
+            {"label": CACHE, "value": f["size_text"], "sub": names.shown(f["path"]),
+             "open": open_in_disktree(f["path"])}
+        )  # fmt: skip
     if not mine:
         rows.append({"label": CACHE, "value": NO_CACHE, "sub": ""})
     for path in ((settings or {}).get(app["id"]) or [])[:1]:
         rows.append(
-            {"label": SETTINGS, "value": NOT_MEASURED, "sub": names.shown(path)}
-        )
+            {"label": SETTINGS, "value": NOT_MEASURED, "sub": names.shown(path),
+             "open": open_in_disktree(path)}
+        )  # fmt: skip
     note = ""
     if len(mine) > PAGE_FOLDERS:
         note = MORE.format(n=len(mine) - PAGE_FOLDERS)
@@ -596,12 +638,13 @@ def report_lines(folders):
     lines = [HEADING, "", INTRO, ""]
     if not folders:
         return [*lines, "No cache folder is offered by the disk part right now."]
-    lines += ["| Cache folder | Frees | App | Last opened | Last 90 days | This week |",
-              "|---|---|---|---|---|---|"]  # fmt: skip
+    lines += ["| Cache folder | Takes | Frees | App | Last opened | Last 90 days | This week |",
+              "|---|---|---|---|---|---|---|"]  # fmt: skip
     for f in folders:
         who = code(f["app_name"]) if f["app"] else f"{UNKNOWN} ({f['why']})"
         lines.append("| " + " | ".join(cell(x) for x in (
-            code(names.shown(f["path"])), f["size_text"], who, f["last_text"],
+            code(names.shown(f["path"])), f["size_text"], f["frees_text"], who,
+            f["last_text"],
             f["window_text"], f["week_text"])) + " |")  # fmt: skip
     return lines
 
@@ -666,9 +709,9 @@ def sized(apps, folders, sizes):
         caches = [by_path.get(p) for p in a.get("folders") or []]
         cache = sum(caches) if caches and None not in caches else None
         out.append(dict(
-            a, size_bytes=size, size_text=units.reading(size) if size is not None else UNKNOWN,
+            a, size_bytes=size, size_text=units.fine_size(size) if size is not None else UNKNOWN,
             cache_bytes=cache,
-            cache_text=units.reading(cache) if cache is not None
+            cache_text=units.fine_size(cache) if cache is not None
             else (NOT_MEASURED if caches else "none found"),
             removal_text=removal_text(a)))  # fmt: skip
     return out
@@ -750,7 +793,8 @@ def compute():
         scans = with_scan(read_sizes(), rows.get("measured_at"), folders)
         unused_store.write_private(
             sizes_path(),
-            json.dumps({"schema": SCHEMA, "scans": {str(t): scans[t] for t in sorted(scans)}},
+            json.dumps({"schema": SCHEMA, "kind": SIZES_KIND,
+                        "scans": {str(t): scans[t] for t in sorted(scans)}},
                        indent=1, ensure_ascii=False) + "\n",
         )  # fmt: skip
         doc = build(apps_doc, rows, today, scans)

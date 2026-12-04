@@ -4,6 +4,62 @@ What changes for the user, newest first: one `## <version>` entry per
 release. The top entry must be `manifest.json`'s `version`, or
 `tools/release.sh` refuses the release.
 
+## 0.9.1
+
+- After a cleanup, the rows it changed read "measuring again" until they
+  are measured again: nothing is offered a second time at the size it had
+  before. Free up space says how much is free right now.
+- When free space rises by 1 GiB or more without Worldpoint (you emptied
+  the Trash yourself, say), a scan follows in the background.
+- **Clean up my Downloads** offers every file not changed for 90 days,
+  whatever its size, largest first, as one list to tick. Before, only
+  files over 1 GiB. A file inside a git project is never offered. The
+  Cleanup row says how many old files there are and what they take.
+- **Free up space** asks in one form every time: the four biggest, the
+  smaller ones when you ask for them. Ticking Empty the Trash says it also
+  empties what the list moves there, and everything already in it.
+- A cleanup that only moved things to the Trash no longer gives a before
+  and after that did not change: it says the things can come back until
+  the Trash is emptied.
+- Empty the trash and Clean up my Downloads say at once that Worldpoint
+  is measuring first, and that it can take a few minutes.
+- Bring back something I removed names only what is really gone, each
+  with when, and no longer says putting a Trash item back takes space.
+- "Close the Claude app first.", not "Close Claude first."
+- The app picker says "not measured" only when other rows have a size.
+- **Every cache folder and every Downloads file offered has its own size**,
+  measured for it alone. Before, most cache folders read "not measured",
+  and a Downloads file could read 0 or have no size at all. Clear an
+  app's cache lists the apps by what their cache takes ("takes 1.2
+  GiB"); Caches by app has a size on every row. With exact sizes set up,
+  the card asks for one Update of them, with your password.
+- **The Space page's top row no longer runs together.** With the last
+  scan from yesterday it read "used of 951.9 Scan now › scanned yesterday
+  23:36" as one line. Now "Scan now › scanned …" moves to the line under
+  the figure whenever it would come too close, and the total says its
+  unit: "used of 951.9 GiB". Every other row of the card keeps the same
+  room between a name and its value, however long the name.
+- At Low and Critical the coloured words on the Space page ("CRITICAL",
+  a warning's first line, the chart's level labels) read clearly in every
+  theme: in 12 of the 25 themes the theme's own red or yellow was too
+  faint as text.
+- **Sizes under 1 GiB read in MiB**, not "under 0.1 GiB": "takes 41 MiB"
+  where you pick an app to clear its cache, in Caches by app, on an app's
+  page, in the Unused apps list and in what a cleanup lists before it
+  asks. Under 1 MiB reads "under 1 MiB".
+- A scan's new sizes reach the app picker, Caches by app and the app pages
+  within a minute. Before, up to 6 hours later.
+- Nothing is said to free more than it takes: a cache folder whose figure
+  came out above its own size reads "not measured" until the next scan.
+- A task's small sizes are in MiB ("8.8 MiB"), not MB. Clean up my
+  Downloads says once, in its question, that a file can come back until
+  the Trash is emptied, and says how to see the files past its list.
+- Is an app worth its space? gets the apps you use least first. Remove
+  apps I don't use gets only the Unused apps section of the report.
+- While Disktree is installed, a folder opens in it from where you are
+  looking: the folders under each row of Usage, each folder in Caches by
+  app, and the folders on an app's page.
+
 ## 0.9.0
 
 - A public preview, published on GitHub as a pre-release, for others to

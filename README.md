@@ -23,7 +23,7 @@ your machine.
 
 ## Preview
 
-**0.9.0 is a preview.** It is used every day on one Omarchy laptop, and now
+**0.9.1 is a preview.** It is used every day on one Omarchy laptop, and now
 it needs more computers than one to find what that one cannot show. 1.0.0
 goes to the plugin marketplace once the preview has settled.
 
@@ -132,14 +132,24 @@ the cleaning, and only what you approve. **Free up space** gives it a plan
 made from the last scan; Cleanup's **Ask your AI ›** gives it the disk
 report.
 
+After a cleanup, the rows it changed read "measuring again" until they are
+measured again: nothing is offered a second time at the size it had before.
+When free space rises by 1 GiB or more without Worldpoint (you emptied the
+Trash yourself, say), a scan follows in the background. While
+Disktree is installed, the folders
+under each row of Usage are links: one click opens Disktree on that folder.
+
 ### Caches by app
 
-Cleanup's "Caches by app" lists each cache folder with the app it belongs to
-and when you last opened that app, largest first or least used first. A cache
+Cleanup's "Caches by app" lists each cache folder with the app it belongs to,
+when you last opened that app and what the folder takes on disk, largest
+first or least used first. A size under 1 GiB is given in MiB ("41 MiB"),
+and one under 1 MiB says so. The list follows every scan within a minute. A cache
 comes back as its app runs; one whose app you no longer open does not. After
 a week of scans a third order, "Grown", shows what grew this week beside how
 much its app was used: two facts side by side, neither given as the cause of
-the other.
+the other. While Disktree is installed, a folder's name opens Disktree on
+it, here and on an app's own page.
 
 ### Unused apps
 
@@ -200,8 +210,10 @@ rows are also one click away where their data is:
   which cache folders grew this week. It only reads.
 - **Free up space** (also on Cleanup when space is low): one list in plain
   words of what the last scan found safe to clean, each line with its size
-  and what happens. You tick what should go; nothing ticked, nothing
-  cleaned. The exact commands are shown when you ask for them.
+  and what happens. It asks once, with the four biggest; the smaller ones
+  are there when you ask for them. You tick what should go; nothing
+  ticked, nothing cleaned. Ticking Empty the Trash also empties what the
+  list moves there. The exact commands are shown when you ask for them.
 - **Remove apps I don't use** (also on Unused apps): one app at a time, each
   only after your yes to that app.
 
@@ -243,12 +255,16 @@ The Disk tab has eleven more:
   it freed against what was expected.
 - **Empty the trash.** What is in it and the one command, run after your
   yes. Emptying is final.
-- **Clean up my Downloads.** The files over 1 GiB not touched for 90 days,
-  each with its size; the ones you agree to go to the Trash.
+- **Clean up my Downloads.** The files not changed for 90 days, whatever
+  their size, largest first, as one list to tick: the four biggest, the
+  next ones when you ask, each with its own size on disk ("8.8 MiB"),
+  measured for that file alone. What you tick goes to the Trash, and can
+  come back until the Trash is emptied. A file inside a git project is
+  never offered.
 - **Bring back something I removed.** From the cleanups Worldpoint
   recorded: what is still in the Trash goes back where it was, after your
   yes; a removed app comes with the command to install it again, for you
-  to run. It says plainly when something is gone for good.
+  to run. It names what is gone for good, and when it went.
 
 The Apps tab has six more, and the Worldpoint tab six:
 
@@ -259,13 +275,15 @@ The Apps tab has six more, and the Worldpoint tab six:
 - **Which apps did I install lately?** The newest installs, each with its
   day, its size and when you last opened it.
 - **Is an app worth its space?** One app's use beside its space, the
-  folders that are its own, and whether it could be removed safely.
+  folders that are its own, and whether it could be removed safely. Your
+  AI gets the apps you use least first.
 - **Remove an app completely.** The card asks which app first: it lists
   the apps that can be removed, largest first, never one Omarchy or
   another package needs. Your AI then says when you last opened it and
   shows every command before it asks.
 - **Clear an app's cache.** The card asks which app first: it lists the
-  apps with a cache folder that is certainly their own, largest first.
+  apps with a cache folder that is certainly their own, largest first,
+  each with what its cache takes on disk ("takes 1.2 GiB", "takes 41 MiB").
   The cache goes to the Trash, and the app builds it again.
 - **How does Worldpoint work?** What counts, how the disk is watched, when
   it warns, and which AI answers and where to change it.
@@ -362,6 +380,15 @@ where space goes. Worldpoint answers a different question: how much
 deleting something would really give back. The only exact way to know is to
 measure the disk with it and without it, so Worldpoint does that for every
 row. It scans once a day on its own; you wait only when you choose Scan now.
+
+**A size and what deleting frees are two figures.** A row of Cleanup says
+what cleaning it would free. A single cache folder, or a single file in
+Downloads, says what it takes: its own size on disk, measured for it alone
+("takes 1.2 GiB", or "takes 41 MiB" under 1 GiB). The two differ when a
+snapshot or a copy shares the data. Nothing frees more than it takes: when
+the disk moved while a folder was measured and its figure came out above
+its size, Worldpoint shows "not measured" until the next scan, never a
+guess. What a cleanup really freed is what its receipt says afterwards.
 
 **Why Disktree shows different sizes.** Disktree adds up each file's size,
 so it often shows more than Worldpoint. Compression, copies that share space

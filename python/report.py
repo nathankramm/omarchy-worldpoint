@@ -73,8 +73,9 @@ def measured_only(c):
     """The row as the report carries it (D78): reclaimable only where it was
     measured (or is Docker's own figure, named so), and no walk sizes: a
     folder's own size is not what deleting it frees. An offered folder keeps
-    what deleting it alone frees (frees_bytes, D99); a kept row its measured
-    size (size_bytes, D104)."""
+    what deleting it alone frees (frees_bytes, D99) and the size measured
+    for it alone, named as a size (own_bytes, M132); a kept row its
+    measured size (size_bytes, D104)."""
     out = {k: v for k, v in c.items() if k != "bytes"}
     if not (c["exact"] or c.get("reported")):
         out["reclaimable"] = None
@@ -139,8 +140,10 @@ def candidates(cats, led=None, layout=None):
     groups = {"now": [], "after": [], "rollback": [], "sudo": [], "other": []}
     shown = readings(cats, led)
     for c in cats:
-        # the card's groups, but a scanner that failed is not a candidate
-        gid = "other" if c["state"] == "error" else views.group_of(c) or "other"
+        # the card's groups, but a scanner that failed is not a candidate, nor
+        # a row a cleanup changed since it was measured (M124)
+        failed = c["state"] in ("error", "changed")
+        gid = "other" if failed else views.group_of(c) or "other"
         row = measured_only(c)
         row["reading"] = shown.get(c["id"]) if row["reclaimable"] is not None else None
         if layout is not None:
@@ -302,6 +305,7 @@ def totals_only(doc, home):
         exact["children"] = []
         for c in (exact.get("categories") or {}).values():
             c.pop("each", None)
+            c.pop("own", None)
     return doc
 
 
@@ -323,6 +327,8 @@ def helper_doc(measured):
         c = dict(c)
         if isinstance(c.get("each"), dict):
             c["each"] = [{"path": p, **v} for p, v in sorted(c["each"].items())]
+        if isinstance(c.get("own"), dict):
+            c["own"] = [{"path": p, "bytes": n} for p, n in sorted(c["own"].items())]
         cats[cid] = c
     exact["categories"] = cats
     return {**measured, "exact": exact}
@@ -676,6 +682,9 @@ def item_md(item):
             else "not in the root snapshots"
         )
         text += f" (subvolume `{item['subvolume']}`, {held})"
+    if "own_bytes" in item:
+        # its own size on disk, measured alone: a size, not what it frees (M132)
+        text += f": takes {size(item['own_bytes'])}"
     if "frees_bytes" in item:
         # what deleting this folder alone frees, measured as the row (D99)
         text += f": frees {size(item['frees_bytes'])}"

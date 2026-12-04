@@ -32,7 +32,7 @@ files, one for each of these:
 ```
 
 `apps details` has, under `apps`, the apps Worldpoint can tell apart, the
-most used first: each one's `id`, `name`, `week_text` (its time this week),
+least used first: each one's `id`, `name`, `week_text` (its time this week),
 `window_text` (the last 90 days), `last_text` (when it was last opened)
 and `installed_text`; its installed size as `size_text` and its cache as
 `cache_text`; `removal_text`, whether it could be removed, in a sentence;

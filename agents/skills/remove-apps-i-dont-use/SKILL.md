@@ -23,8 +23,8 @@ changes things, one app at a time.
 
 ## The list
 
-Read the report you were given: its last section, "Unused apps". Or run this
-and read what it prints:
+Read the report you were given: it is the "Unused apps" section of
+Worldpoint's report, and nothing else. Or run this and read what it prints:
 
 ```
 <plugin>/bin/worldpoint json unused

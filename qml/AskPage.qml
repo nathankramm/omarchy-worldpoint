@@ -104,7 +104,7 @@ Item {
         CardText {
             cardStyle: ask.cardStyle
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, rowRight.x - Style.space(8))
+            width: Math.min(implicitWidth, rowRight.x - ask.cardStyle.sideGap)
             text: row.asked ? row.question : row.label
             color: rowArea.containsMouse && !row.asked ? ask.cardStyle.accentText : ask.cardStyle.foreground
             elide: Text.ElideRight
@@ -175,7 +175,7 @@ Item {
         CardText {
             cardStyle: ask.cardStyle
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, headBack.x - Style.space(8))
+            width: Math.min(implicitWidth, headBack.x - ask.cardStyle.sideGap)
             text: head.title
             font.bold: true
             elide: Text.ElideRight
@@ -287,7 +287,7 @@ Item {
                     CardText {
                         cardStyle: ask.cardStyle
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Math.min(implicitWidth, settingRight.x - Style.space(8))
+                        width: Math.min(implicitWidth, settingRight.x - ask.cardStyle.sideGap)
                         text: setting.modelData.label
                         elide: Text.ElideRight
                     }

@@ -17,6 +17,10 @@ Item {
     property var doc: null
     signal backRequested
     signal actionRequested(string verb, string arg)
+    // whether Disktree is installed, by the Space engine: a folder's path
+    // is a link into it only then (run 7f, 24C)
+    property bool disktree: false
+    signal openRequested(var argv)
 
     readonly property var parts: page.doc ? [page.doc.time, page.doc.space] : []
     readonly property var actions: page.doc && page.doc.actions ? page.doc.actions : []
@@ -57,7 +61,7 @@ Item {
                 cardStyle: page.cardStyle
                 anchors.left: parent.left
                 anchors.right: back.left
-                anchors.rightMargin: Style.space(12)
+                anchors.rightMargin: page.cardStyle.sideGap
                 anchors.verticalCenter: parent.verticalCenter
                 text: page.doc ? page.doc.title : ""
                 font.pixelSize: Style.font.subtitle
@@ -97,6 +101,7 @@ Item {
                         id: line
                         required property var modelData
                         readonly property bool hasSub: line.modelData.sub !== undefined && line.modelData.sub !== ""
+                        readonly property bool opens: page.disktree && line.hasSub && line.modelData.open !== undefined && line.modelData.open.length > 0
                         width: part.width
                         height: page.rowHeight + (line.hasSub ? Math.ceil(captionMetrics.height) : 0)
 
@@ -104,7 +109,7 @@ Item {
                             id: label
                             cardStyle: page.cardStyle
                             y: Style.space(2)
-                            width: value.x - Style.space(12)
+                            width: value.x - page.cardStyle.sideGap
                             text: line.modelData.label
                             color: page.cardStyle.muted
                             elide: Text.ElideRight
@@ -123,9 +128,19 @@ Item {
                             cardStyle: page.cardStyle
                             visible: line.hasSub
                             anchors.top: label.bottom
-                            width: parent.width
+                            width: Math.min(implicitWidth, parent.width)
                             text: line.hasSub ? line.modelData.sub : ""
+                            font.underline: subArea.containsMouse
                             elide: Text.ElideMiddle
+
+                            MouseArea {
+                                id: subArea
+                                anchors.fill: parent
+                                enabled: line.opens
+                                hoverEnabled: line.opens
+                                cursorShape: line.opens ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: page.openRequested(line.modelData.open)
+                            }
                         }
                     }
                 }
