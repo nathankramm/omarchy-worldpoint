@@ -23,6 +23,7 @@ BUCKET = 12 * 3600
 # While the level lines crowd at the bottom of a roomy disk's scale, only the
 # Watch line is drawn (D65): Watch to Critical under this share of the height.
 CROWDED = 0.06
+LINES = ("watch", "low", "critical")
 
 
 def y_top(peak):
@@ -31,6 +32,36 @@ def y_top(peak):
     while top < peak:
         top += 50 * GIB if top < 500 * GIB else 100 * GIB
     return top
+
+
+# The free-space scale (M148): two faint gridlines with their sizes, as the
+# Time charts have (TD44). The engine picks each and its y; the QML paints.
+TICK_STEPS = sorted(
+    int(m * 10**k) for k in (1, 2, 3) for m in (1, 1.5, 2, 2.5, 3, 4, 5, 7.5)
+)  # whole GiB: 10 … 7500
+# no gridline within 8 % of the height of a line that has a name: the name
+# stands on its line, and a gridline through it would strike it out
+TICK_CLEAR = 8
+
+
+def scale_ticks(top, named):
+    """Two gridlines, step and 2 x step from 0: the largest pair that is on
+    the scale (the top of the scale is a round number too, so the upper one
+    may be the top itself) with neither within 8 % of its height of a named
+    line (`named`: the level lines drawn and the band's edge, in
+    bytes); [] when no pair fits. Whole numbers only, so a pair on the limit
+    is the same pair for every reader."""
+    for step in reversed(TICK_STEPS):
+        sizes = [step * GIB, 2 * step * GIB]
+        if sizes[1] > top:
+            continue
+        if any(abs(s - n) * 100 <= TICK_CLEAR * top for s in sizes for n in named):
+            continue
+        return [
+            {"gib": s // GIB, "text": f"{s // GIB} GiB", "y": round(s / top, 4)}
+            for s in sizes
+        ]
+    return []
 
 
 def points(series, start):
@@ -62,7 +93,7 @@ def month_starts(start, now):
 
 
 def build(samples, lane, now, settings, series=None):
-    """{points, lines, band, forecast, jumps, months, note_text}."""
+    """{points, lines, ticks, band, forecast, jumps, months, note_text}."""
     series = forecast.ordered(samples, now) if series is None else series
     start, end = now - PAST, now + settings["horizon"] * DAY
 
@@ -78,13 +109,16 @@ def build(samples, lane, now, settings, series=None):
     lines = [
         {
             "y": y(settings[name] * GIB),
-            "text": f"{name} {settings[name]}",
+            "text": f"{name} {settings[name]} GiB",
             "colour": levels.COLOURS[name],
         }
-        for name in ("watch", "low", "critical")
+        for name in LINES
     ]
     if lines[0]["y"] - lines[-1]["y"] < CROWDED:
         lines = lines[:1]
+    # what a gridline must stand clear of: each line drawn, and the band's edge
+    named = [settings[name] * GIB for name in LINES[: len(lines)]]
+    named.append(levels.BLOCKED_ENTER)
     out = {
         "points": [
             {
@@ -95,6 +129,7 @@ def build(samples, lane, now, settings, series=None):
             for s in shown
         ],
         "lines": lines,
+        "ticks": scale_ticks(top, named),
         "band": {"y": y(levels.BLOCKED_ENTER), "text": "update blocked"},
         "forecast": None,
         "jumps": [

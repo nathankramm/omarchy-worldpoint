@@ -48,6 +48,9 @@ Item {
                 "page": t.id
             }))
     readonly property var pages: ask.live && ask.doc.pages ? ask.doc.pages : null
+    // the current tab's rows; one marked shown_by exactness only when the
+    // engine names it
+    readonly property var shownRows: ask.current ? ask.current.rows.filter(r => r.shown_by !== "exactness" || r.id === ask.exactRow) : []
     readonly property var settings: ask.pages && ask.pages.settings ? ask.pages.settings : null
     readonly property var apps: ask.pages && ask.pages.apps ? ask.pages.apps : null
     // the row whose app is being picked, and its list
@@ -77,9 +80,14 @@ Item {
         font.pixelSize: Style.font.body
     }
     FontMetrics {
-        id: captionMetrics
+        id: controlMetrics
         font.family: ask.cardStyle.fontFamily
-        font.pixelSize: Style.font.caption
+        font.pixelSize: ask.cardStyle.controlSize
+    }
+    FontMetrics {
+        id: noteMetrics
+        font.family: ask.cardStyle.fontFamily
+        font.pixelSize: ask.cardStyle.noteSize
     }
     // a Space page's row height, so the pages read as one card
     readonly property int rowHeight: Math.ceil(bodyMetrics.height) + Style.space(7)
@@ -90,8 +98,15 @@ Item {
         id: row
         property string rowId: ""
         property string label: ""
-        // at the right: a chevron, or a word of its own ("Never suggest")
+        // at the right: a word of its own ("Never suggest", a size), or
+        // "›" on a row that opens a page of the card. A row that starts
+        // its task or asks its question carries none: the whole row is the
+        // target, and it says so with the fill under the pointer.
         property string action: "›"
+        property bool opensPage: false
+        // its group's name, over the group's first row ("" on the others)
+        property string sectionName: ""
+        readonly property real nameHeight: row.sectionName !== "" ? Math.ceil(noteMetrics.height) + Style.space(8) : 0
         property string question: ""
         property string yes: ""
         property string no: ""
@@ -99,25 +114,41 @@ Item {
         signal opened
         signal confirmed
         width: parent ? parent.width : 0
-        height: ask.rowHeight
+        height: ask.rowHeight + row.nameHeight
 
+        CardCaption {
+            objectName: "sectionName"
+            cardStyle: ask.cardStyle
+            visible: row.sectionName !== ""
+            y: row.nameHeight - implicitHeight - Style.space(1)
+            text: row.sectionName
+            font.bold: true
+        }
+        // under the pointer the row is filled: it is one target
+        Rectangle {
+            visible: rowArea.containsMouse && !row.asked
+            anchors.fill: rowArea
+            anchors.leftMargin: -Style.space(6)
+            anchors.rightMargin: -Style.space(6)
+            radius: 2
+            color: ask.cardStyle.hoverFill
+        }
         CardText {
             cardStyle: ask.cardStyle
-            anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenter: rowArea.verticalCenter
             width: Math.min(implicitWidth, rowRight.x - ask.cardStyle.sideGap)
             text: row.asked ? row.question : row.label
-            color: rowArea.containsMouse && !row.asked ? ask.cardStyle.accentText : ask.cardStyle.foreground
             elide: Text.ElideRight
         }
         Row {
             id: rowRight
             x: parent.width - width
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.space(6)
+            anchors.verticalCenter: rowArea.verticalCenter
+            spacing: row.asked ? ask.cardStyle.tabGap : Style.space(6)
 
             CardText {
                 cardStyle: ask.cardStyle
-                visible: !row.asked
+                visible: !row.asked && (row.action !== "›" || row.opensPage)
                 text: row.action
                 font.pixelSize: row.action !== "›" ? Style.font.caption : Style.font.body
                 color: rowArea.containsMouse ? ask.cardStyle.accentText : ask.cardStyle.muted
@@ -127,31 +158,30 @@ Item {
                 visible: row.asked
                 anchors.verticalCenter: parent.verticalCenter
                 text: row.yes
-                restColour: ask.cardStyle.accentText
+                action: true
                 clickable: row.asked && !ask.busy
                 onActivated: {
                     ask.asking = "";
                     row.confirmed();
                 }
             }
-            CardCaption {
-                cardStyle: ask.cardStyle
-                visible: row.asked
-                anchors.verticalCenter: parent.verticalCenter
-                text: "·"
-            }
+            // the two answers are set apart by room, as tabs are
             CardLink {
                 cardStyle: ask.cardStyle
                 visible: row.asked
                 anchors.verticalCenter: parent.verticalCenter
                 text: row.no
+                action: true
                 clickable: row.asked
                 onActivated: ask.asking = ""
             }
         }
         MouseArea {
             id: rowArea
-            anchors.fill: parent
+            // the row itself, under its group's name
+            y: row.nameHeight
+            width: parent.width
+            height: ask.rowHeight
             // the question's own links take the clicks while it is asked
             enabled: !row.asked
             hoverEnabled: true
@@ -166,29 +196,10 @@ Item {
     }
 
     // A page's head: its title, and the way back to the rows.
-    component PageHead: Item {
-        id: head
-        property string title: ""
-        width: parent ? parent.width : 0
-        height: ask.rowHeight
-
-        CardText {
-            cardStyle: ask.cardStyle
-            anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, headBack.x - ask.cardStyle.sideGap)
-            text: head.title
-            font.bold: true
-            elide: Text.ElideRight
-        }
-        CardLink {
-            id: headBack
-            cardStyle: ask.cardStyle
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            text: ask.live && ask.doc.back ? ask.doc.back : ""
-            restColour: ask.cardStyle.accentText
-            onActivated: ask.viewChosen("")
-        }
+    component PageHead: CardSubHead {
+        cardStyle: ask.cardStyle
+        back: ask.live && ask.doc.back ? ask.doc.back : ""
+        onBackRequested: ask.viewChosen("")
     }
 
     CardText {
@@ -223,12 +234,17 @@ Item {
         }
 
         Repeater {
-            // a row marked shown_by exactness only when the engine names it
-            model: ask.current ? ask.current.rows.filter(r => r.shown_by !== "exactness" || r.id === ask.exactRow) : []
+            model: ask.shownRows
 
             AskRow {
                 id: task
                 required property var modelData
+                // by its id: the delegate's modelData is a copy of the row,
+                // and `index` reads 0 beside a required modelData
+                readonly property int place: ask.shownRows.findIndex(r => r.id === task.modelData.id)
+                // the first row of its group: the questions, then the jobs
+                sectionName: task.place === 0 || (task.place > 0 && ask.shownRows[task.place - 1].group !== task.modelData.group) ? task.modelData.group : ""
+                opensPage: task.modelData.kind === "page" || task.modelData.kind === "pick" || task.modelData.kind === "setup"
                 rowId: task.modelData.id
                 label: task.modelData.text
                 question: task.modelData.kind === "confirm" ? task.modelData.question : ""
@@ -483,12 +499,14 @@ Item {
         }
         Item {
             width: parent.width
-            height: Style.space(8) + Math.ceil(captionMetrics.height)
+            height: Style.space(8) + Math.ceil(controlMetrics.height) + ask.cardStyle.tabsFoot
 
             PageTabs {
                 cardStyle: ask.cardStyle
+                role: "pageTab"
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
+                anchors.bottomMargin: ask.cardStyle.tabsFoot
                 tabs: ask.tabLinks
                 current: ask.current ? ask.current.id : ""
                 onChosen: page => ask.tabChosen(page)

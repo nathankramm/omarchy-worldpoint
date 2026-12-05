@@ -18,6 +18,9 @@ SHELL_FOREGROUND = "#cacccc"
 OKABE_ITO_YELLOW = "#f0e442"
 SWATCH_MIN_RATIO = 3.0  # WCAG 1.4.11: graphics, and the level colours
 MUTED_MIN_RATIO = 4.5  # WCAG 1.4.3: text, as js/Contrast.js
+# The second floor for quiet text (docs/design-system.md): at 4.5:1 a grey on
+# a dark surface is only APCA Lc 30 to 43. Light themes already pass it.
+MUTED_MIN_LC = 45
 HEX_RE = re.compile(r"#[0-9a-fA-F]{6}")
 # the role words a shell.toml may use for a colour, resolved from the theme
 ROLE_WORDS = ("background", "foreground", "text", "accent", "muted", "urgent")
@@ -83,20 +86,37 @@ def to_three_to_one(h, bg):
     return toward
 
 
+def apca_y(h):
+    """APCA-W3 0.0.98G-4g's screen luminance, with its soft black clamp."""
+    r, g, b = (c / 255 for c in rgb8(h))
+    y = 0.2126729 * r**2.4 + 0.7151522 * g**2.4 + 0.072175 * b**2.4
+    return y + (0.022 - y) ** 1.414 if y < 0.022 else y
+
+
+def apca_lc(text, bg):
+    """js/Contrast.js apca: the Lc of text on bg, signed (dark on light is
+    positive)."""
+    yt, yb = apca_y(text), apca_y(bg)
+    if abs(yb - yt) < 0.0005:
+        return 0.0
+    if yb > yt:
+        dark = (yb**0.56 - yt**0.57) * 1.14
+        return 0.0 if dark < 0.1 else (dark - 0.027) * 100
+    light = (yb**0.65 - yt**0.62) * 1.14
+    return 0.0 if light > -0.1 else (light + 0.027) * 100
+
+
 def readable_muted(text, bg):
-    """js/Contrast.js readableMix(text, bg, 4.5, 0.4), as a hex colour: the
-    dimmest mix of the text toward the surface that still reads at 4.5:1."""
+    """js/Contrast.js readableQuiet(text, bg, 4.5, 45, 0.4), as a hex colour:
+    the dimmest mix of the text toward the surface that, as painted, still
+    reads at 4.5:1 and at APCA Lc 45 both; the text where none does."""
     t, b = [c / 255 for c in rgb8(text)], [c / 255 for c in rgb8(bg)]
     for step in range(40, 100):
         c = [x * step / 100 + y * (1 - step / 100) for x, y in zip(t, b, strict=True)]
         h = hex8(int(v * 255 + 0.5) for v in c)
-        lum = (
-            0.2126 * to_linear(c[0])
-            + 0.7152 * to_linear(c[1])
-            + 0.0722 * to_linear(c[2])
-        )
-        lb = rel_luminance(bg)
-        if (max(lum, lb) + 0.05) / (min(lum, lb) + 0.05) >= MUTED_MIN_RATIO:
+        if contrast_ratio(h, bg) < MUTED_MIN_RATIO:
+            continue
+        if abs(apca_lc(h, bg)) >= MUTED_MIN_LC:
             return h
     return text
 

@@ -20,7 +20,7 @@ COLOURS = {
     "blocked": "urgent",
 }
 # the hero's level word: none while Fine
-WORDS = {k: "" if k == "fine" else k.upper() for k in COLOURS}
+WORDS = {k: "" if k == "fine" else k.capitalize() for k in COLOURS}
 CLEAR_MARGIN = 5 * GIB  # watch 50 → 55, low 30 → 35, critical 15 → 20
 BLOCKED_ENTER = 10 * GIB  # bin/omarchy-update-requires-free-space
 BLOCKED_CLEAR = 12 * GIB

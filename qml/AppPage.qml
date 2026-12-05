@@ -34,16 +34,12 @@ Item {
         font.family: page.cardStyle.fontFamily
         font.pixelSize: Style.font.body
     }
+    // a row's second line is a link where Disktree is installed: the
+    // control size's height either way, so the page does not move with it
     FontMetrics {
-        id: captionMetrics
+        id: controlMetrics
         font.family: page.cardStyle.fontFamily
-        font.pixelSize: Style.font.caption
-    }
-    FontMetrics {
-        id: titleMetrics
-        font.family: page.cardStyle.fontFamily
-        font.pixelSize: Style.font.subtitle
-        font.bold: true
+        font.pixelSize: page.cardStyle.controlSize
     }
 
     Column {
@@ -52,30 +48,11 @@ Item {
         spacing: 0
 
         // the app's name, and the way back
-        Item {
-            width: parent.width
-            height: Math.ceil(titleMetrics.height) + Style.space(6)
-
-            CardText {
-                id: title
-                cardStyle: page.cardStyle
-                anchors.left: parent.left
-                anchors.right: back.left
-                anchors.rightMargin: page.cardStyle.sideGap
-                anchors.verticalCenter: parent.verticalCenter
-                text: page.doc ? page.doc.title : ""
-                font.pixelSize: Style.font.subtitle
-                font.bold: true
-                elide: Text.ElideRight
-            }
-            CardLink {
-                id: back
-                cardStyle: page.cardStyle
-                anchors.right: parent.right
-                anchors.baseline: title.baseline
-                text: "‹ Back"
-                onActivated: page.backRequested()
-            }
+        CardSubHead {
+            cardStyle: page.cardStyle
+            title: page.doc ? page.doc.title : ""
+            back: "‹ Back"
+            onBackRequested: page.backRequested()
         }
 
         Repeater {
@@ -89,8 +66,9 @@ Item {
 
                 CardCaption {
                     cardStyle: page.cardStyle
+                    objectName: "sectionName"
                     text: part.modelData.title
-                    font.letterSpacing: 1.5
+                    font.bold: true
                     bottomPadding: Style.space(2)
                 }
 
@@ -103,7 +81,7 @@ Item {
                         readonly property bool hasSub: line.modelData.sub !== undefined && line.modelData.sub !== ""
                         readonly property bool opens: page.disktree && line.hasSub && line.modelData.open !== undefined && line.modelData.open.length > 0
                         width: part.width
-                        height: page.rowHeight + (line.hasSub ? Math.ceil(captionMetrics.height) : 0)
+                        height: page.rowHeight + (line.hasSub ? Math.ceil(controlMetrics.height) : 0)
 
                         CardText {
                             id: label
@@ -130,6 +108,8 @@ Item {
                             anchors.top: label.bottom
                             width: Math.min(implicitWidth, parent.width)
                             text: line.hasSub ? line.modelData.sub : ""
+                            // a link is the control size; a note stays a note
+                            font.pixelSize: line.opens ? page.cardStyle.controlSize : page.cardStyle.noteSize
                             font.underline: subArea.containsMouse
                             elide: Text.ElideMiddle
 
@@ -169,6 +149,8 @@ Item {
                     required property var modelData
                     cardStyle: page.cardStyle
                     text: modelData.text
+                    // Keep is done here; the two others open the AI
+                    action: modelData.verb === "keep"
                     restColour: page.cardStyle.accentText
                     hoverColour: Qt.lighter(Commons.Color.accent, 1.08)
                     onActivated: page.actionRequested(modelData.verb, modelData.arg)

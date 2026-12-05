@@ -23,7 +23,7 @@ your machine.
 
 ## Preview
 
-**0.9.1 is a preview.** It is used every day on one Omarchy laptop, and now
+**0.9.2 is a preview.** It is used every day on one Omarchy laptop, and now
 it needs more computers than one to find what that one cannot show. 1.0.0
 goes to the plugin marketplace once the preview has settled.
 
@@ -80,22 +80,24 @@ space are used, side by side.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/time-day-dark.png">
-  <img src="screenshots/time-day-light.png" width="300" alt="The card's Time page, Day: today's total and the daily average, the day hour by hour, a bar of each app's share, and the apps with their times.">
+  <img src="screenshots/time-day-light.png" width="300" alt="The card's Time page, Day: today's total and the daily average, the day hour by hour with a point at now and a dotted line for the hours to come, and the apps with their times, each over a bar of its share of the day.">
 </picture>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/space-usage-dark.png">
-  <img src="screenshots/space-usage-light.png" width="300" alt="The card's Space page, Usage: used of the whole disk, then Home, System, /var, Swap and Snapshots with their largest folders, and what is free.">
+  <img src="screenshots/space-usage-light.png" width="300" alt="The card's Space page, Usage: what is free of the whole disk and what is used, then Home, System, /var, Swap and Snapshots, each with a bar and what it is or its largest folders, and Free.">
 </picture>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/ask-disk-dark.png">
-  <img src="screenshots/ask-disk-light.png" width="300" alt="The card's Ask page on its Disk tab: Free up space first, then the questions, then the jobs, and Ask something else last.">
+  <img src="screenshots/ask-disk-light.png" width="300" alt="The card's Ask page on its Disk tab: under Questions what you can ask about the disk, under Jobs what Worldpoint or your AI can do, Free up space first, and Ask something else last.">
 </picture>
 
 - **The bar**: the light cone, Worldpoint's mark, always. When the disk runs
-  low a drive icon appears beside it with the free space, yellow at Low and
-  red at Critical.
-- **Hover**: today's screen time (the total, a bar of shares, the top three
-  apps) and one quiet line about the disk ("856 GiB free · steady").
+  low a drive icon appears beside it with the level in a word and the free
+  space ("Low 27G", "Critical 13G", "Blocked 8G"), yellow at Low and red
+  from Critical.
+- **Hover**: today's screen time (the total and the top three apps, each
+  with a bar of its share) and one quiet line about the disk ("856 GiB
+  free · steady").
 - **Click**: the card, with **Time · Space · Ask** at its foot. Time has
   **Day · Week · Month · Year**; Space has **Usage · Cleanup · Trend**; Ask
   lists what you can ask for. The card never scrolls.
@@ -178,6 +180,7 @@ The widget's settings (Omarchy's bar settings for this widget):
   default.
 - **Notifications**: every notification but read-only, which always shows.
 - **Show free GiB on the bar at Low and Critical**: the number beside the drive icon.
+  The level's word stays either way.
 - **Report for your AI: totals only**: off by default. When on, the report keeps
   each category's total and its official commands, and names no folder or
   file inside the categories: meant for an agent that runs in the cloud.

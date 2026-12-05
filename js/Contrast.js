@@ -71,6 +71,41 @@ function readableToward(c, toward, bg, minRatio) {
   return toward
 }
 
+// APCA-W3 0.0.98G-4g: the Lc of text on bg, signed (dark text on light is
+// positive). WCAG's ratio overstates dim text on a dark surface: a grey at
+// 4.5:1 there is only Lc 30 to 43. APCA is in no standard, so it is the
+// second floor and never the only one (docs/design-system.md).
+function apcaY(c) {
+  var y =
+    0.2126729 * Math.pow(c.r, 2.4) +
+    0.7151522 * Math.pow(c.g, 2.4) +
+    0.072175 * Math.pow(c.b, 2.4)
+  return y < 0.022 ? y + Math.pow(0.022 - y, 1.414) : y
+}
+
+function apca(text, bg) {
+  var yt = apcaY(text)
+  var yb = apcaY(bg)
+  if (Math.abs(yb - yt) < 0.0005) return 0
+  if (yb > yt) {
+    var dark = (Math.pow(yb, 0.56) - Math.pow(yt, 0.57)) * 1.14
+    return dark < 0.1 ? 0 : (dark - 0.027) * 100
+  }
+  var light = (Math.pow(yb, 0.65) - Math.pow(yt, 0.62)) * 1.14
+  return light > -0.1 ? 0 : (light + 0.027) * 100
+}
+
+// Quiet text: readablePainted with the second floor. The dimmest painted
+// mix of fg toward bg that reads at minRatio (WCAG) and at minLc (APCA)
+// both; fg itself when nothing dimmer does.
+function readableQuiet(fg, bg, minRatio, minLc, from) {
+  for (var step = Math.round(from * 100); step < 100; step++) {
+    var c = painted(mix(fg, bg, step / 100))
+    if (ratio(c, bg) >= minRatio && Math.abs(apca(c, bg)) >= minLc) return c
+  }
+  return painted(mix(fg, bg, 1))
+}
+
 // The label colour on a filled fill (the setup panel's button, D80): the
 // card's surface where it reads at minRatio, else white or black, whichever
 // reads better. On light themes the surface is too pale for most accents.
@@ -91,5 +126,7 @@ if (typeof module !== "undefined" && module && module.exports) {
     readablePainted: readablePainted,
     painted: painted,
     labelOn: labelOn,
+    apca: apca,
+    readableQuiet: readableQuiet,
   }
 }

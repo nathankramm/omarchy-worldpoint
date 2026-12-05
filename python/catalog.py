@@ -326,10 +326,22 @@ def ai_name(agent):
     return AI_NAMES.get(agent, agent)[:NAME_SHOWN]
 
 
+# A tab's rows in two named groups (run 7g): what only answers first,
+# then what changes something. The names are the page's, never the card's.
+GROUPS = {"read": "Questions", "act": "Jobs"}
+
+
+def page_order(row):
+    """Where a row stands on its tab: the questions in the catalog's order,
+    then the jobs in theirs."""
+    return (row["kind"] == "act", row["order"])
+
+
 def page_row(row, exact):
     """One row as the page paints it: an AI's task, a question in place, a
-    page of the card, or the exact-sizes setup."""
-    out = {"id": row["id"], "text": row["row"], "ai": row["ai"], "kind": "task"}
+    page of the card, or the exact-sizes setup; with its group's name."""
+    out = {"id": row["id"], "text": row["row"], "ai": row["ai"], "kind": "task",
+           "group": GROUPS[row["kind"]]}  # fmt: skip
     start = row.get("start", "")
     if row["ai"] and row["id"] in PICKS:
         out.update(kind="pick", page="pick:" + row["id"])
@@ -444,7 +456,7 @@ def page(doc, agent="", settings_page=None, unused=None, kept_keys=(), apps=None
                 "text": tab["text"],
                 "rows": [
                     page_row(r, None)
-                    for r in sorted(rows, key=lambda r: r["order"])
+                    for r in sorted(rows, key=page_order)
                     if r["tab"] == tab["id"]
                 ],
             }

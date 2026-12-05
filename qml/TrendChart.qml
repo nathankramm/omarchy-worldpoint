@@ -25,13 +25,22 @@ Item {
     // the card's faint(colour, alpha), passed in as colourOf is
     required property var faint
     // the card's asText(colour): a level's colour as a label reads at 4.5:1
-    // (M138); its line, the band and the dot keep the raw colour
+    // (M138)
     property var textOf: function (colour) {
+        return colour;
+    }
+    // the card's asGraphic(colour): a level's colour as a point or a line
+    // reads at 3:1; the band is a faint wash with its label on it
+    property var graphicOf: function (colour) {
         return colour;
     }
 
     readonly property var points: chart ? chart.points : []
-    readonly property int labelSize: Style.font.caption - 1
+    // the free-space scale's labels stand left of the plot, in a gutter the
+    // card leaves for them (M148), as a Time chart's do
+    property int gutter: 0
+    // the note size: a label under it is not read (docs/design-system.md)
+    readonly property int labelSize: Style.font.caption
     readonly property real plotH: height - axisH
     readonly property real axisH: Math.ceil(axisMetrics.height) + Style.space(6)
 
@@ -76,6 +85,35 @@ Item {
         }
     }
 
+    // The free-space scale (M148): the engine's two ticks, each a faint
+    // line at its y and its size in the gutter, quiet. From 0: py() is.
+    Repeater {
+        model: tc.chart && tc.chart.ticks ? tc.chart.ticks : []
+
+        Item {
+            id: tick
+            required property var modelData
+            y: tc.py(tick.modelData.y)
+            width: tc.width
+            height: 1
+
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: tc.faint(tc.foreground, 0.14)
+            }
+            ChartText {
+                objectName: "scale"
+                anchors.verticalCenter: parent.verticalCenter
+                x: -tc.gutter
+                width: tc.gutter - Style.space(4)
+                horizontalAlignment: Text.AlignRight
+                text: tick.modelData.text
+                tabular: true
+            }
+        }
+    }
+
     // The level lines: solid hairlines, labelled at the left
     // A label sits above its line; where lines crowd (a roomy disk puts 50,
     // 30 and 15 GiB a few pixels apart) a label is drawn only when it clears
@@ -105,10 +143,12 @@ Item {
             y: tc.py(level.modelData.y)
             width: tc.width
 
+            // a line someone must find: the level's colour at 3:1, whole
             Rectangle {
+                objectName: "graphic:a level's line"
                 width: parent.width
                 height: 1
-                color: tc.faint(level.tint, 0.55)
+                color: tc.graphicOf(level.tint)
             }
             ChartText {
                 visible: tc.labelShown[level.index] === true
@@ -120,34 +160,12 @@ Item {
         }
     }
 
-    // Free space: a soft accent fade under an accent line
+    // Free space: one accent line, nothing filled under it (a fade there
+    // lowered every level line it crossed)
     Shape {
         anchors.fill: parent
         preferredRendererType: Shape.CurveRenderer
         visible: tc.points.length > 1
-
-        ShapePath {
-            strokeWidth: -1
-            fillGradient: LinearGradient {
-                x1: 0
-                y1: 0
-                x2: 0
-                y2: tc.plotH
-                GradientStop {
-                    position: 0
-                    color: tc.faint(Commons.Color.accent, 0.28)
-                }
-                GradientStop {
-                    position: 1
-                    color: tc.faint(Commons.Color.accent, 0.0)
-                }
-            }
-            startX: tc.points.length ? tc.px(tc.points[0].x) : 0
-            startY: tc.plotH
-            PathPolyline {
-                path: tc.areaPath
-            }
-        }
 
         ShapePath {
             strokeWidth: 1.5
@@ -167,13 +185,6 @@ Item {
             out.push(Qt.point(tc.px(tc.points[i].x), tc.py(tc.points[i].y)));
         return out;
     }
-    readonly property var areaPath: {
-        if (tc.points.length < 2)
-            return [];
-        var out = [Qt.point(tc.px(tc.points[0].x), tc.plotH)].concat(tc.linePath);
-        out.push(Qt.point(tc.px(tc.points[tc.points.length - 1].x), tc.plotH));
-        return out;
-    }
 
     // A single sample has no line to draw: a dot (D51).
     Rectangle {
@@ -184,6 +195,21 @@ Item {
         color: Commons.Color.accent
         x: tc.points.length === 1 ? tc.px(tc.points[0].x) - 2.5 : 0
         y: tc.points.length === 1 ? tc.py(tc.points[0].y) - 2.5 : 0
+    }
+
+    // Now: the mark's point, ringed, on the last sample
+    Rectangle {
+        id: nowPoint
+        readonly property var last: tc.points.length > 1 ? tc.points[tc.points.length - 1] : null
+        visible: last !== null
+        width: 9
+        height: 9
+        radius: 4.5
+        color: tc.surface
+        border.width: 2
+        border.color: Commons.Color.accent
+        x: last ? tc.px(last.x) - 4.5 : 0
+        y: last ? tc.py(last.y) - 4.5 : 0
     }
 
     // No trend yet: one muted line from the engine says why, in the empty
@@ -201,7 +227,8 @@ Item {
         elide: Text.ElideRight
     }
 
-    // The forecast: the only dashed line, to its dot and date
+    // The forecast: the only dotted line, to its dot and date. What is to
+    // come is dotted on every chart of the card (M144)
     Shape {
         anchors.fill: parent
         preferredRendererType: Shape.CurveRenderer
@@ -211,7 +238,9 @@ Item {
             strokeWidth: 1.5
             strokeColor: Commons.Color.accent
             strokeStyle: ShapePath.DashLine
-            dashPattern: [3, 3]
+            // round dots: in units of the 1.5 px stroke
+            dashPattern: [0.7, 2.6]
+            capStyle: ShapePath.RoundCap
             fillColor: "transparent"
             startX: tc.chart && tc.chart.forecast ? tc.px(tc.chart.forecast.from.x) : 0
             startY: tc.chart && tc.chart.forecast ? tc.py(tc.chart.forecast.from.y) : 0
@@ -224,21 +253,30 @@ Item {
 
     Rectangle {
         id: forecastDot
+        objectName: "graphic:the forecast's point"
         visible: tc.chart !== null && tc.chart.forecast !== null && tc.chart.forecast.dot
         width: 6
         height: 6
         radius: 3
-        color: Commons.Color.urgent
+        color: tc.graphicOf(Commons.Color.urgent)
         x: tc.chart && tc.chart.forecast ? tc.px(tc.chart.forecast.to.x) - 3 : 0
         y: tc.chart && tc.chart.forecast ? tc.py(tc.chart.forecast.to.y) - 3 : 0
     }
 
+    // The forecast's date, never on its own dotted line (M144): where,
+    // is js/SpaceModel.js's
     ChartText {
+        id: forecastDate
+        objectName: "forecastDate"
+        readonly property var forecast: tc.chart ? tc.chart.forecast : null
+        readonly property var place: forecast ? Model.datePlace(tc.px(forecast.from.x), tc.py(forecast.from.y), tc.px(forecast.to.x), tc.py(forecast.to.y), implicitWidth, implicitHeight, tc.width, Style.space(4)) : ({
+                "x": 0,
+                "y": 0
+            })
         visible: forecastDot.visible
-        // above the dot, kept inside the chart
-        x: Math.min(tc.width - implicitWidth, forecastDot.x + forecastDot.width / 2 - implicitWidth / 2)
-        y: forecastDot.y - implicitHeight - Style.space(2)
-        text: tc.chart && tc.chart.forecast ? tc.chart.forecast.label : ""
+        x: place.x
+        y: place.y
+        text: forecast ? forecast.label : ""
         color: tc.foreground
     }
 

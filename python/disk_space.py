@@ -507,6 +507,8 @@ def base_card(now, state, message):
         "bar": {
             "glyph": alerts.GLYPH,
             "text": "",
+            # the level in a word, before the number (M146): "" until Low
+            "word": "",
             # no sample yet or an engine error: dim, Omarchy's "inactive"
             "colour": "muted",
             # once the Service has stalled the glyph dims, Omarchy's "inactive" (D67)
@@ -554,6 +556,7 @@ def base_card(now, state, message):
         "chart": {
             "points": [],
             "lines": [],
+            "ticks": [],
             "band": {"y": 0.0, "text": ""},
             "forecast": None,
             "jumps": [],
@@ -581,6 +584,11 @@ BAR_COLOURS = {**levels.COLOURS, "fine": "accent"}
 
 # The levels whose bar click opens Cleanup (D117)
 CLICK_TO_CLEANUP = ("low", "critical", "blocked")
+# The levels the bar names in a word (M146): the ones it shows the drive
+# for. Yellow and red are two greys on a theme without colour, and
+# Critical and Blocked are one red on every theme: the word tells them
+# apart. It does not go with the number's setting: it is the sign.
+WORD_ON_BAR = ("low", "critical", "blocked")
 
 
 # The bar glyph (D59): Omarchy's bar draws status icons in foreground and
@@ -658,13 +666,14 @@ def build_card(samples, doc, alerts_ok, settings, settings_notice, now, known=No
     counted = levels.rank(eff) >= levels.rank("watch")
     card["bar"].update(
         text=units.bar_number(avail) if counted and settings["number_on_bar"] else "",
+        word=levels.WORDS[eff] if eff in WORD_ON_BAR else "",
         colour=GLYPH_COLOURS[eff],
         # at Low and worse a click goes straight to what can be freed (D117)
         click_page="reclaim" if eff in CLICK_TO_CLEANUP else "used",
     )
     card["glance"].update(
         hero_text=units.gib_number(avail, floor=True),
-        hero_caption=f"free of {units.gib_number(size)}",
+        hero_caption=f"free of {units.gib_number(size)} GiB",
         stale_after=latest["t"] + STALE_AFTER,
         stale_steps=stale_steps(latest["t"]),
         disk=disk_bar(avail, size, eff),

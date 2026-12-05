@@ -106,8 +106,27 @@ function reset(state) {
   return next
 }
 
+// Each row with the bar under it: its share of the period's total, the
+// engine's own `segments[i].weight` (one per row, in the rows' order, adding
+// up to 1). Pairing only: nothing is worked out here. A row with no segment
+// (an empty period, a card older than its rows) has no bar.
+function rowsWithShares(rows, segments) {
+  var out = []
+  if (!rows) return out
+  for (var i = 0; i < rows.length; i++) {
+    var row = {}
+    for (var key in rows[i]) row[key] = rows[i][key]
+    var segment = segments && segments[i] ? segments[i] : null
+    var same = segment !== null && segment.name === rows[i].name
+    row.share = same ? Number(segment.weight) || 0 : 0
+    out.push(row)
+  }
+  return out
+}
+
 if (typeof module !== "undefined" && module && module.exports) {
   module.exports = {
+    rowsWithShares: rowsWithShares,
     PAGE_SCHEMA: PAGE_SCHEMA,
     PAGES: PAGES,
     engineKind: engineKind,

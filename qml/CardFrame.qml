@@ -35,9 +35,9 @@ Item {
     implicitHeight: frame.bodyHeight + footer.height
 
     FontMetrics {
-        id: captionMetrics
+        id: controlMetrics
         font.family: frame.cardStyle.fontFamily
-        font.pixelSize: Style.font.caption
+        font.pixelSize: frame.cardStyle.controlSize
     }
 
     Item {
@@ -69,7 +69,7 @@ Item {
 
         Item {
             width: parent.width
-            height: Style.space(8) + Math.ceil(captionMetrics.height) + 3
+            height: Style.space(8) + Math.ceil(controlMetrics.height) + 3
 
             CardLink {
                 cardStyle: frame.cardStyle

@@ -266,8 +266,8 @@ def lead(ledgers, current, views_doc, now):
 
 
 def line(ledgers, current, views_doc, now):
-    """The change line (D118): "Used +22.1 GiB since Mon · Downloads +8.0",
-    the total and only its biggest part, the total alone when that part is a
+    """The change line (D118): "Used +22.1 GiB since Mon · Downloads +8.0
+    GiB", the total and only its biggest part, the total alone when that part is a
     row's rest or "other"; "" with no baseline, the same scan, or under
     FLOOR."""
     found = lead(ledgers, current, views_doc, now)
@@ -276,7 +276,7 @@ def line(ledgers, current, views_doc, now):
     head, part = found
     if part is None:
         return head
-    return f"{head} · {part[1]} {tenths_word(part[2])}"
+    return f"{head} · {part[1]} {tenths_word(part[2])} GiB"
 
 
 def grown_folder(ledgers, current, views_doc, now, row_paths):

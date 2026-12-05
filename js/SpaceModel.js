@@ -14,6 +14,28 @@ function colourOf(role, color, palette) {
   return color.muted
 }
 
+// Where the forecast's date goes (pixels, its top left), so it is never on
+// its own dotted line: right of the dot, where the line never is; or,
+// where the chart ends too soon for that, at the right edge and above the
+// line's highest point over the label and the gap beside it. Geometry only.
+function datePlace(fromX, fromY, dotX, dotY, labelW, labelH, width, gap) {
+  if (dotX + 2 * gap + labelW <= width)
+    return { x: dotX + 2 * gap, y: Math.max(0, dotY - labelH / 2) }
+  var x = Math.max(0, width - labelW)
+  var top = Math.min(
+    forecastY(fromX, fromY, dotX, dotY, x - gap),
+    forecastY(fromX, fromY, dotX, dotY, x + labelW),
+  )
+  return { x: x, y: Math.max(0, top - labelH - gap) }
+}
+
+// The forecast line's y at a pixel x, held to the line's own ends.
+function forecastY(fromX, fromY, dotX, dotY, x) {
+  if (!(dotX > fromX)) return Math.min(fromY, dotY)
+  var at = Math.max(fromX, Math.min(dotX, x))
+  return fromY + ((dotY - fromY) * (at - fromX)) / (dotX - fromX)
+}
+
 // Where the chart's note goes (pixels, its top left), so it never overlaps
 // drawn data (D131): the samples' line and the area under it fill the box
 // from the first to the last point, from the highest point down to the
@@ -95,6 +117,26 @@ function diskNote(doc, stalled, now) {
   if (stalled && doc.glance) return staleText(doc.glance.stale_steps, now)
   var first = doc.warnings && doc.warnings.length > 0 ? doc.warnings[0] : null
   return first && first.fact ? first.fact : ""
+}
+
+// An action does it here and the page stays: Scan now, Rescan, Keep, Copy,
+// Not now. It is told by its underline in the action colour and carries no
+// "›", which is for a link that leaves (docs/design-system.md). By the
+// engine's verb, never by the words.
+var ACTION_VERBS = ["scan", "rescan", "keep", "copy", "not-now"]
+function isAction(verb) {
+  return ACTION_VERBS.indexOf(verb) >= 0
+}
+
+// Whether that line is told as urgent: once stalled, or when the warning it
+// quotes is one the engine colours urgent (a read-only disk, Critical). Any
+// other warning's fact is plain text, as on the Space page: "Measuring…"
+// in red said something was wrong when nothing was.
+function diskNoteUrgent(doc, stalled) {
+  if (!doc || doc.state !== "ok") return false
+  if (stalled && doc.glance) return true
+  var quoted = doc.warnings && doc.warnings.length ? doc.warnings[0] : null
+  return quoted !== null && quoted.colour === "urgent"
 }
 
 // Whether the drive glyph sits beside the mark: from Low on (the engine's
@@ -187,6 +229,7 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     colourOf: colourOf,
     notePlace: notePlace,
+    datePlace: datePlace,
     tickDue: tickDue,
     awakeLeft: awakeLeft,
     stalled: stalled,
@@ -196,6 +239,9 @@ if (typeof module !== "undefined" && module.exports) {
     SCAN_DEADLINE: SCAN_DEADLINE,
     staleText: staleText,
     diskNote: diskNote,
+    isAction: isAction,
+    ACTION_VERBS: ACTION_VERBS,
+    diskNoteUrgent: diskNoteUrgent,
     diskShown: diskShown,
     entryPage: entryPage,
     exactPage: exactPage,

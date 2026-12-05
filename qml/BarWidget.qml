@@ -86,6 +86,10 @@ BarWidget {
     readonly property string diskGlyph: root.face ? root.face.glyph : ""
     // A vertical bar shows the glyph only; the number lives in the card.
     readonly property string number: root.diskShown && !root.vertical ? root.face.text : ""
+    // The level in a word before the number (M146), the engine's: yellow
+    // and red are two greys on a theme without colour, and Critical and
+    // Blocked one red on every theme. A card from before the field has none.
+    readonly property string word: root.diskShown && !root.vertical && root.face.word ? root.face.word : ""
     // Once the Space Service has stalled the glyph dims, Omarchy's "inactive"
     // (D67): the engine names the colour; the Service says whether it
     // stalled, by awake time (D150). The one clock is refreshed every 30 s
@@ -721,7 +725,7 @@ BarWidget {
         text: ""
         labelVisible: false
         hasVisualContent: true
-        fixedWidth: root.vertical ? -1 : (root.diskShown ? Style.bar.iconSlot * 2 + numberLabel.implicitWidth + button.scaledHorizontalMargin : Style.bar.iconSlot)
+        fixedWidth: root.vertical ? -1 : (root.diskShown ? Style.bar.iconSlot * 2 + levelText.implicitWidth + button.scaledHorizontalMargin : Style.bar.iconSlot)
         // a vertical bar stacks the drive glyph under the mark: one more slot
         fixedHeight: root.vertical ? (root.diskShown ? Style.bar.iconSlot * 2 : Style.bar.iconSlot) : -1
         horizontalMargin: 8.5
@@ -764,19 +768,37 @@ BarWidget {
             }
         }
 
-        Text {
-            id: numberLabel
-            visible: root.number !== ""
-            text: root.number
-            // never markup, whatever the engine prints (D114)
-            textFormat: Text.PlainText
+        // "Low 27G": the level's word, then the number in bold. One Row,
+        // so the button is as wide as what is shown and no wider.
+        Row {
+            id: levelText
             x: Style.bar.iconSlot * 2
             anchors.verticalCenter: parent.verticalCenter
-            color: root.tint
-            font.family: button.fontFamily
-            font.pixelSize: button.fontSize
-            font.bold: true
-            renderType: Text.NativeRendering
+            spacing: Style.space(5)
+
+            Text {
+                id: wordLabel
+                visible: root.word !== ""
+                text: root.word
+                // never markup, whatever the engine prints (D114)
+                textFormat: Text.PlainText
+                color: root.tint
+                font.family: button.fontFamily
+                font.pixelSize: button.fontSize
+                renderType: Text.NativeRendering
+            }
+            Text {
+                id: numberLabel
+                visible: root.number !== ""
+                text: root.number
+                // never markup, whatever the engine prints (D114)
+                textFormat: Text.PlainText
+                color: root.tint
+                font.family: button.fontFamily
+                font.pixelSize: button.fontSize
+                font.bold: true
+                renderType: Text.NativeRendering
+            }
         }
     }
 }

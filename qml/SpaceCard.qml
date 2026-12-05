@@ -139,10 +139,9 @@ Item {
     // A comparison of two engine epochs, as stale_after already is.
     readonly property string staleText: glance ? Model.staleText(glance.stale_steps, nowSec) : ""
 
-    // Secondary text: the dimmest mix of the text toward the surface that still
-    // reads at 4.5:1 (a plain darker shade, the first try, was
-    // louder than the text on light themes).
-    readonly property color muted: hc.readable(foreground, 4.5, 0.4)
+    // Quiet text: the chassis's (4.5:1 and APCA Lc 45; a plain darker
+    // shade, the first try, was louder than the text on light themes).
+    readonly property color muted: look.muted
     // Accent as text (Worldpoint): the accent where it reads at 4.5:1 on the
     // surface, else moved toward the text colour only as far as it needs (the
     // raw accent fell to 4.3:1 on Catppuccin Latte). Bars and underlines keep
@@ -152,9 +151,17 @@ Item {
     // it reads as "free", not as an empty track (D49).
     readonly property color freeFill: hc.readable(foreground, 1.9, 0.1)
     readonly property int rowHeight: Math.ceil(bodyMetrics.height) + Style.space(7)
-    // the least room between a row's two sides (CardStyle.sideGap, its copy:
-    // this card is painted from its own properties)
-    readonly property int sideGap: Style.space(16)
+    // The chassis's style on this card's own colours: the type scale, the
+    // gaps, and what the shared parts (the sub-page head) are painted with.
+    CardStyle {
+        id: look
+        foreground: hc.foreground
+        surface: hc.surface
+        fontFamily: hc.fontFamily
+        cardWidth: hc.cardWidth
+    }
+    readonly property int sideGap: look.sideGap
+    readonly property int controlSize: look.controlSize
     // The Trend rows' label column: as wide as the longest label (pixels).
     readonly property real trendLabelWidth: {
         let rows = trendDoc ? trendDoc.rows : [];
@@ -175,12 +182,17 @@ Item {
     }
     // A level's colour as text (M32, M138): itself where it reads at 4.5:1
     // on the surface, else moved toward the text colour only as far as it
-    // needs (the raw red fell to 3.05:1 on Nord). Bars, lines and dots keep
-    // the raw colour: graphics need 3:1.
+    // needs (the raw red fell to 3.05:1 on Nord).
     function asText(c) {
         return hc.opaque(Contrast.readableToward(c, hc.foreground, hc.surface, 4.5));
     }
     readonly property color urgentText: hc.asText(Commons.Color.urgent)
+    // A level's colour as a bar, a line or a point: 3:1 on the surface
+    // (the chassis's asGraphic). The engine's yellow already is; the
+    // theme's raw red and accent are not on every theme.
+    function graphicRole(name) {
+        return look.asGraphic(hc.role(name));
+    }
     function faint(c, alpha) {
         return Qt.rgba(c.r, c.g, c.b, alpha);
     }
@@ -210,6 +222,12 @@ Item {
         id: bodyMetrics
         font.family: hc.fontFamily
         font.pixelSize: Style.font.body
+    }
+
+    FontMetrics {
+        id: controlMetrics
+        font.family: hc.fontFamily
+        font.pixelSize: hc.controlSize
     }
 
     FontMetrics {
@@ -251,17 +269,22 @@ Item {
         }
     }
 
-    // A small text link; `active` (the current tab) reads in the text colour,
-    // underlined in accent (a graphic, which needs only 3:1).
+    // A text link, in the control size; `active` (the current tab) reads in
+    // the text colour, underlined in accent (a graphic, which needs only 3:1).
+    // `action` (it does something here, the page stays): the action colour
+    // and an underline at rest, as the chassis's CardLink.
     component CardLink: CardCaption {
         id: link
         signal activated
         property bool active: false
         property bool clickable: true
-        property color restColour: hc.muted
+        property bool action: false
+        property color restColour: link.action ? hc.accentText : hc.muted
         property color hoverColour: Commons.Color.accent
         color: link.active ? hc.foreground : linkArea.containsMouse ? link.hoverColour : link.restColour
         font.bold: link.active
+        font.pixelSize: hc.controlSize
+        font.underline: link.action
 
         Rectangle {
             visible: link.active
@@ -287,7 +310,7 @@ Item {
 
     // Usage · Cleanup · Trend (D61: nouns; the page ids stay used · reclaim · trend).
     component Tabs: Row {
-        spacing: Style.space(6)
+        spacing: look.tabGap
 
         Repeater {
             model: [
@@ -305,22 +328,14 @@ Item {
                 }
             ]
 
-            Row {
+            CardLink {
                 id: tab
                 required property var modelData
-                required property int index
-                spacing: Style.space(6)
-
-                CardCaption {
-                    visible: tab.index > 0
-                    text: "·"
-                }
-                CardLink {
-                    text: tab.modelData.text
-                    // Unused apps and the cache list are pages of Cleanup
-                    active: hc.page === tab.modelData.page || ((hc.page === "unused" || hc.page === "caches") && tab.modelData.page === "reclaim")
-                    onActivated: hc.page = tab.modelData.page
-                }
+                objectName: "pageTab"
+                text: tab.modelData.text
+                // Unused apps and the cache list are pages of Cleanup
+                active: hc.page === tab.modelData.page || ((hc.page === "unused" || hc.page === "caches") && tab.modelData.page === "reclaim")
+                onActivated: hc.page = tab.modelData.page
             }
         }
     }
@@ -367,11 +382,11 @@ Item {
         signal linkActivated
         // The right side has a line to itself, under the figure, when the
         // two sides would come closer than the gap ("148.4 GiB used of 951.9
-        // GiB" beside "Scan now › scanned yesterday 23:36", plan §30).
+        // GiB" beside "Scan now scanned yesterday 23:36", plan §30).
         readonly property bool stacked: hc.live && hero.number !== "" && heroRow.width + hc.sideGap + heroSide.width > hero.width
         width: parent ? parent.width : hc.cardWidth
         // without a card the line wraps (an engine error must be read whole)
-        height: !hc.live ? fallbackLine.implicitHeight : Math.ceil(displayMetrics.height) + (hero.stacked ? Math.ceil(captionMetrics.height) : 0)
+        height: !hc.live ? fallbackLine.implicitHeight : Math.ceil(displayMetrics.height) + (hero.stacked ? Math.ceil(controlMetrics.height) : 0)
 
         CardText {
             id: fallbackLine
@@ -423,20 +438,25 @@ Item {
             y: hero.stacked ? Math.ceil(displayMetrics.height) : heroRow.y + heroNumber.y + heroNumber.baselineOffset - heroRight.baselineOffset
             spacing: Style.space(10)
 
-            // "Scan now ›" beside "scanned …" (M91): the way to scan again
+            // "Scan now" beside "scanned …" (M91): the way to scan again
             // once a scan exists
             CardLink {
                 visible: hero.linkText !== "" && hero.number !== ""
                 anchors.baseline: heroRight.baseline
                 text: hero.linkText
+                // Scan now: it scans, the page stays
+                action: true
                 onActivated: hero.linkActivated()
             }
             CardCaption {
                 id: heroRight
                 text: hero.rightText
                 color: hero.rightColour
+                // the level's word is a title: "Low" at 13 bold is as
+                // large as "LOW" at 10, without capitals
+                objectName: hero.rightIsWord ? "levelWord" : ""
                 font.bold: hero.rightIsWord
-                font.letterSpacing: hero.rightIsWord ? 1.5 : 0
+                font.pixelSize: hero.rightIsWord ? look.titleSize : look.noteSize
             }
         }
     }
@@ -454,6 +474,23 @@ Item {
         // not while a scan runs: it is already what was asked for
         linkText: view && view.scan_link && !hc.scanning ? view.scan_link.text : ""
         onLinkActivated: hc.actionRequested(view.scan_link.verb, [])
+    }
+
+    // Before the first scan (M145): the mark's drawing and the view's one
+    // sentence saying what the page will hold. Not while a scan runs: the
+    // hero says "Scanning…" then.
+    component EmptyPage: Column {
+        id: emptyPage
+        required property var view
+        readonly property string words: emptyPage.view ? (emptyPage.view.empty_text || "") : ""
+        visible: hc.live && emptyPage.words !== "" && !hc.scanning
+        width: parent ? parent.width : hc.cardWidth
+        topPadding: Style.space(20)
+
+        CardEmpty {
+            cardStyle: look
+            text: emptyPage.words
+        }
     }
 
     // While Service scans (M91, M103, M107): one block, one line ("Scanning…
@@ -501,7 +538,7 @@ Item {
         id: diskBar
         readonly property var disk: hc.glance ? hc.glance.disk : null
         readonly property real used: disk ? Math.max(0, Math.min(1, disk.used)) : 0
-        readonly property color usedColour: hc.role(disk ? disk.colour : "accent")
+        readonly property color usedColour: hc.graphicRole(disk ? disk.colour : "accent")
         readonly property real gap: used > 0 && used < 1 ? 2 : 0
         width: parent ? parent.width : hc.cardWidth
         spacing: Style.space(5)
@@ -512,6 +549,7 @@ Item {
 
             Rectangle {
                 id: usedPart
+                objectName: "graphic:the disk bar's used part"
                 visible: width >= 1
                 width: (parent.width - diskBar.gap) * diskBar.used
                 height: parent.height
@@ -565,19 +603,22 @@ Item {
         }
     }
 
-    // A 3 px track with a share of it filled.
+    // A track with a share of it filled: 4 px, so a small share is still
+    // a mark and not a hairline (docs/design-system.md, "the bar").
     component BarTrack: Rectangle {
         id: track
         property real fill: 0
         property color fillColour: Commons.Color.accent
-        height: 3
-        radius: 1.5
+        height: look.barHeight
+        radius: 1
         color: hc.faint(hc.foreground, 0.12)
 
         Rectangle {
+            objectName: "graphic:a row's bar"
             width: parent.width * track.fill
             height: parent.height
-            radius: 1.5
+            radius: 1
+            // already a graphic colour: every caller gives one (graphicRole)
             color: track.fillColour
         }
     }
@@ -639,9 +680,12 @@ Item {
                 color: barRow.valueColour
             }
         }
+        // close under its name, so the bar reads as that row's and the
+        // air is between two rows
         BarTrack {
+            objectName: "rowBar"
             visible: barRow.track
-            y: parent.height - 3
+            y: rowLabel.y + Math.ceil(bodyMetrics.height) + look.barGap
             width: parent.width
             fill: barRow.fill
             fillColour: barRow.fillColour
@@ -649,8 +693,10 @@ Item {
     }
 
     // One warning (D119): the fact (urgent for a read-only disk and Critical or
-    // worse), one sentence on what it means, and in the full view at most two
-    // quiet links styled like the footer's.
+    // worse) as a title, so it is found first; what it means in the body
+    // size and the text colour, wrapped over two lines at most, because it
+    // is the sentence that says what to do; and in the full view at most
+    // two links styled like the footer's.
     component Warning: Column {
         id: warn
         required property var warning
@@ -661,16 +707,23 @@ Item {
         topPadding: Style.space(5)
         spacing: Style.space(2)
 
-        CardCaption {
+        CardText {
+            objectName: "warningFact"
             width: parent.width
             text: warn.warning.fact
             color: warn.warning.colour === "urgent" ? hc.urgentText : hc.foreground
+            font.pixelSize: look.titleSize
+            font.bold: true
             elide: Text.ElideRight
         }
         // the Glance (passive) says what a click on the bar does instead (D131)
-        CardCaption {
+        CardText {
+            objectName: "warningMeaning"
             width: parent.width
             text: warn.linked ? warn.warning.meaning : warn.warning.glance
+            font.pixelSize: look.bodySize
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
             elide: Text.ElideRight
         }
         Row {
@@ -685,6 +738,7 @@ Item {
                     required property var modelData
                     visible: modelData.text !== warn.footerAction
                     text: modelData.text
+                    action: Model.isAction(modelData.verb)
                     restColour: hc.accentText
                     hoverColour: Qt.lighter(Commons.Color.accent, 1.08)
                     onActivated: hc.follow(modelData)
@@ -705,12 +759,16 @@ Item {
         // the links' row needs air above a page's first row
         bottomPadding: linked ? Style.space(6) : 0
 
-        CardCaption {
+        // a fact as a warning's is: since when the figures are this old
+        CardText {
+            objectName: "warningFact"
             visible: warns.stale
             topPadding: Style.space(5)
             width: parent.width
             text: hc.staleText
             color: hc.urgentText
+            font.pixelSize: look.titleSize
+            font.bold: true
             elide: Text.ElideRight
         }
 
@@ -918,7 +976,10 @@ Item {
 
             TrendChart {
                 id: trendChart
-                width: parent.width
+                // the widest size of the scale, "3000 GiB", and its gap
+                gutter: Style.space(52)
+                x: gutter
+                width: parent.width - gutter
                 height: Style.space(190)
                 chart: hc.live ? hc.doc.chart : null
                 foreground: hc.foreground
@@ -927,6 +988,7 @@ Item {
                 fontFamily: hc.fontFamily
                 colourOf: hc.role
                 textOf: hc.asText
+                graphicOf: look.asGraphic
                 faint: hc.faint
             }
 
@@ -988,7 +1050,7 @@ Item {
             Item {
                 visible: hc.panel !== null && hc.panel.offer !== "" && !hc.showTabs
                 width: parent.width
-                height: Style.space(10) + Math.ceil(captionMetrics.height) + 3
+                height: Style.space(10) + Math.ceil(controlMetrics.height) + 3
 
                 CardLink {
                     id: setupLink
@@ -1025,6 +1087,10 @@ Item {
         // Every warning, with its links (D119).
         Warnings {}
 
+        EmptyPage {
+            view: hc.reclaim
+        }
+
         // While Service scans: the block, above the last rows (before the
         // first scan the hero says "Scanning…", D68, and the block its
         // second line)
@@ -1058,8 +1124,9 @@ Item {
                     CardCaption {
                         anchors.left: parent.left
                         anchors.bottom: parent.bottom
+                        objectName: "sectionName"
                         text: group.modelData.title
-                        font.letterSpacing: 1.5
+                        font.bold: true
                     }
                     CardText {
                         anchors.right: parent.right
@@ -1121,48 +1188,27 @@ Item {
         width: parent.width
         spacing: 0
 
-        Item {
-            width: parent.width
-            height: Math.ceil(displayMetrics.height)
-
-            CardText {
-                id: cachesTitle
-                anchors.verticalCenter: parent.verticalCenter
-                text: hc.caches ? hc.caches.row.label : ""
-                font.pixelSize: Style.font.subtitle
-                font.bold: true
-            }
-            CardLink {
-                anchors.right: parent.right
-                anchors.baseline: cachesTitle.baseline
-                text: "‹ Cleanup"
-                onActivated: hc.page = "reclaim"
-            }
+        CardSubHead {
+            cardStyle: look
+            title: hc.caches ? hc.caches.row.label : ""
+            back: "‹ Cleanup"
+            onBackRequested: hc.page = "reclaim"
         }
 
-        // Largest · Least used: which of the store's two orders shows
+        // Largest, Least used: which of the store's orders shows
         Row {
             topPadding: Style.space(2)
-            spacing: Style.space(6)
+            spacing: look.tabGap
 
             Repeater {
                 model: hc.caches ? hc.caches.sorts : []
 
-                Row {
+                CardLink {
                     id: sortTab
                     required property var modelData
-                    required property int index
-                    spacing: Style.space(6)
-
-                    CardCaption {
-                        visible: sortTab.index > 0
-                        text: "·"
-                    }
-                    CardLink {
-                        text: sortTab.modelData.text
-                        active: hc.cacheSort === sortTab.modelData.page
-                        onActivated: hc.cacheSort = sortTab.modelData.page
-                    }
+                    text: sortTab.modelData.text
+                    active: hc.cacheSort === sortTab.modelData.page
+                    onActivated: hc.cacheSort = sortTab.modelData.page
                 }
             }
         }
@@ -1177,7 +1223,7 @@ Item {
                 // the folder opens in Disktree where its row has the command
                 readonly property bool opens: hc.disktree && cacheRow.modelData.open !== undefined && cacheRow.modelData.open.length > 0
                 width: caches_.width
-                height: Style.space(8) + hc.rowHeight + Math.ceil(captionMetrics.height)
+                height: Style.space(8) + hc.rowHeight + Math.ceil(controlMetrics.height)
 
                 CardText {
                     id: cacheName
@@ -1210,6 +1256,8 @@ Item {
                     width: Math.min(implicitWidth, parent.width / 2)
                     text: cacheRow.modelData.app_text
                     color: cacheRow.appPage !== "" ? hc.foreground : hc.muted
+                    // a link is the control size; a note stays a note
+                    font.pixelSize: cacheRow.appPage !== "" ? hc.controlSize : look.noteSize
                     font.underline: cacheAppArea.containsMouse
                     elide: Text.ElideRight
 
@@ -1261,25 +1309,12 @@ Item {
         width: parent.width
         spacing: 0
 
-        Item {
-            width: parent.width
-            height: Math.ceil(displayMetrics.height)
-
-            CardText {
-                id: unusedTitle
-                anchors.verticalCenter: parent.verticalCenter
-                text: hc.unused ? hc.unused.row.label : ""
-                font.pixelSize: Style.font.subtitle
-                font.bold: true
-            }
-            // back to where its row sits: Cleanup, or Trend alone (M53)
-            CardLink {
-                id: unusedBack
-                anchors.right: parent.right
-                anchors.baseline: unusedTitle.baseline
-                text: hc.showTabs ? "‹ Cleanup" : hc.words.back
-                onActivated: hc.page = hc.showTabs ? "reclaim" : "trend"
-            }
+        // back to where its row sits: Cleanup, or Trend alone (M53)
+        CardSubHead {
+            cardStyle: look
+            title: hc.unused ? hc.unused.row.label : ""
+            back: hc.showTabs ? "‹ Cleanup" : hc.words.back
+            onBackRequested: hc.page = hc.showTabs ? "reclaim" : "trend"
         }
 
         // a result stored before M68 has no such line: nothing, not "undefined"
@@ -1298,7 +1333,7 @@ Item {
                 id: unusedApp
                 required property var modelData
                 width: unused_.width
-                height: Style.space(10) + hc.rowHeight + Math.ceil(captionMetrics.height)
+                height: Style.space(10) + hc.rowHeight + Math.ceil(controlMetrics.height)
 
                 readonly property string appPage: hc.appLinks && hc.appLinks[unusedApp.modelData.key] ? hc.appLinks[unusedApp.modelData.key] : ""
 
@@ -1338,6 +1373,7 @@ Item {
                     anchors.right: parent.right
                     anchors.top: appName.bottom
                     text: "Keep"
+                    action: true
                     onActivated: hc.keepRequested(unusedApp.modelData.key)
                 }
             }
@@ -1373,31 +1409,60 @@ Item {
         width: parent.width
         spacing: 0
 
+        // the headline is what is free (M145): the Free row's own figure
+        // of the disk; what is used leads the line under it. A card from
+        // before the field has none: then the used figure, as it was.
         PageHero {
+            id: usedHero
+            view: hc.used
+            readonly property bool free: hc.used !== null && (hc.used.free_text || "") !== ""
+            number: hc.used ? (free ? hc.used.free_text : hc.used.hero_text) : ""
+            caption: hc.used ? (free ? hc.used.free_caption : hc.used.hero_caption) : ""
+        }
+        Warnings {}
+
+        EmptyPage {
             view: hc.used
         }
 
-        Warnings {}
-
-        // The sub-line: a stale ledger's age, else what changed since the
-        // last look. Where the engine names the folder that grew it is a
-        // link that opens Disktree there (M72): the chevron, the hand and
-        // the accent on hover say so.
+        // The sub-line: what is used (M145), then a stale ledger's age,
+        // else what changed since the last look. Where the engine names
+        // the folder that grew, that part is a link that opens Disktree
+        // there (M72): the chevron, the hand and the accent on hover say so.
         Item {
             id: usedSub
             readonly property var link: hc.used && hc.used.state === "ok" && !hc.scanning && hc.used.sub_link ? hc.used.sub_link : null
-            visible: hc.live && usedSubText.text !== "" && !hc.scanning
+            // the used figure, and the dot between it and what follows
+            readonly property real lead: usedFigure.visible ? usedFigure.width + (usedSubText.text !== "" ? usedDot.width + 2 * Style.space(6) : 0) : 0
+            visible: hc.live && (usedSubText.text !== "" || usedFigure.text !== "") && !hc.scanning
             width: parent.width
             height: usedSub.visible ? usedSubText.implicitHeight : 0
 
+            CardCaption {
+                id: usedFigure
+                objectName: "usedFigure"
+                visible: text !== ""
+                anchors.baseline: usedSubText.baseline
+                text: usedHero.free ? hc.used.used_text : ""
+            }
+            CardCaption {
+                id: usedDot
+                visible: usedFigure.visible && usedSubText.text !== ""
+                anchors.left: usedFigure.right
+                anchors.leftMargin: Style.space(6)
+                anchors.baseline: usedSubText.baseline
+                text: "·"
+            }
             CardText {
                 id: usedSubText
+                x: usedSub.lead
                 topPadding: Style.space(5)
-                width: Math.min(implicitWidth, parent.width - (usedSub.link ? usedSubChevron.implicitWidth + Style.space(4) : 0))
+                width: Math.min(implicitWidth, parent.width - x - (usedSub.link ? usedSubChevron.implicitWidth + Style.space(4) : 0))
                 // before the first scan the hero says it (D68)
                 text: hc.used && hc.used.state === "ok" ? hc.used.sub_text : ""
                 color: usedSubArea.containsMouse ? Commons.Color.accent : hc.used ? hc.textRole(hc.used.sub_colour) : hc.muted
-                font.pixelSize: Style.font.caption
+                // a link is the control size; a note stays a note
+                font.pixelSize: usedSub.link !== null ? hc.controlSize : look.noteSize
                 elide: Text.ElideRight
             }
             CardText {
@@ -1412,7 +1477,9 @@ Item {
             }
             MouseArea {
                 id: usedSubArea
+                // the change line alone: the used figure opens nothing
                 anchors.fill: parent
+                anchors.leftMargin: usedSub.lead
                 enabled: usedSub.link !== null
                 hoverEnabled: usedSub.link !== null
                 cursorShape: usedSub.link !== null ? Qt.PointingHandCursor : Qt.ArrowCursor
@@ -1454,15 +1521,16 @@ Item {
                     // a dim row's note sits beside its name, as a Cleanup
                     // row's does: the two lines that saved make room for the
                     // sub-line above, so the card is one height with it or
-                    // without (M76)
-                    qualifier: urow.modelData.dim ? urow.modelData.sub : ""
+                    // without (M76). A row whose name is jargon (Swap,
+                    // Snapshots) says what it is there too
+                    qualifier: urow.modelData.dim ? urow.modelData.sub : (urow.modelData.qualifier || "")
                     value: urow.modelData.text
                     // greyed while a scan runs: the figures are about to change (M103)
                     labelColour: urow.modelData.dim || hc.scanning ? hc.muted : hc.foreground
                     valueColour: urow.modelData.dim || hc.scanning ? hc.muted : hc.foreground
                     track: !urow.modelData.dim
                     fill: urow.modelData.bar
-                    fillColour: hc.scanning ? hc.muted : hc.role(urow.modelData.colour)
+                    fillColour: hc.scanning ? hc.muted : hc.graphicRole(urow.modelData.colour)
                 }
 
                 CardCaption {
@@ -1496,13 +1564,17 @@ Item {
                             readonly property bool opens: subPart.modelData.argv.length > 0
                             spacing: Style.space(5)
 
+                            // the line's parts are links (the engine
+                            // gives them only with Disktree): the control size
                             CardCaption {
                                 visible: text !== ""
                                 text: subPart.modelData.lead
+                                font.pixelSize: hc.controlSize
                                 tabular: true
                             }
                             CardCaption {
                                 text: subPart.modelData.text
+                                font.pixelSize: hc.controlSize
                                 tabular: true
                                 color: subPartArea.containsMouse ? Commons.Color.accent : hc.muted
                                 font.underline: subPartArea.containsMouse
@@ -1523,7 +1595,7 @@ Item {
         }
     }
 
-    // A What now panel (D120): the pages' header with ‹ Back, at most three
+    // A What now panel (D120): a sub-page's head with ‹ Back, at most three
     // short steps, a command beside a step with Copy.
     Column {
         id: panel_
@@ -1531,25 +1603,12 @@ Item {
         width: parent.width
         spacing: 0
 
-        Item {
-            width: parent.width
-            height: panelHero.height
-
-            Hero {
-                id: panelHero
-                number: hc.panelDoc ? hc.panelDoc.title : ""
-                unit: ""
-                caption: hc.panelDoc ? hc.panelDoc.caption : ""
-                rightText: ""
-            }
-            CardLink {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                text: hc.words.back
-                restColour: hc.accentText
-                hoverColour: Qt.lighter(Commons.Color.accent, 1.08)
-                onActivated: hc.page = hc.backPage
-            }
+        CardSubHead {
+            cardStyle: look
+            title: hc.panelDoc ? hc.panelDoc.title : ""
+            note: hc.panelDoc ? hc.panelDoc.caption : ""
+            back: hc.words.back
+            onBackRequested: hc.page = hc.backPage
         }
 
         Item {
@@ -1611,7 +1670,7 @@ Item {
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         text: hc.copiedStep === stepRow.index ? hc.words.copied : hc.words.copy
-                        restColour: hc.accentText
+                        action: true
                         hoverColour: Qt.lighter(Commons.Color.accent, 1.08)
                         onActivated: {
                             hc.actionRequested("copy", stepRow.modelData.copy_argv);
@@ -1693,7 +1752,7 @@ Item {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 text: hc.panel ? hc.panel.not_now : ""
-                hoverColour: hc.foreground
+                action: true
                 onActivated: hc.actionRequested("not-now", [])
             }
             CardCaption {
@@ -1782,7 +1841,7 @@ Item {
         }
         Item {
             width: parent.width
-            height: Style.space(8) + Math.ceil(captionMetrics.height)
+            height: Style.space(8) + Math.ceil(controlMetrics.height)
 
             CardCaption {
                 anchors.left: parent.left
@@ -1799,6 +1858,7 @@ Item {
                 anchors.bottom: parent.bottom
                 text: hc.askShown ? hc.pageFooter.action : ""
                 clickable: hc.askShown && hc.pageFooter.verb !== ""
+                action: Model.isAction(hc.pageFooter.verb)
                 restColour: hc.accentText
                 // the Set up button's hover: a lighter accent
                 hoverColour: Qt.lighter(Commons.Color.accent, 1.08)
@@ -1808,13 +1868,13 @@ Item {
         // only what is exact (D77): the Trend page alone, no tabs
         Item {
             width: parent.width
-            height: hc.showTabs ? Style.space(10) + Math.ceil(captionMetrics.height) + 3 : 0
+            height: hc.showTabs ? Style.space(10) + Math.ceil(controlMetrics.height) + look.tabsFoot : 0
 
             Tabs {
                 visible: hc.live && hc.showTabs
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: 3
+                anchors.bottomMargin: look.tabsFoot
             }
         }
     }

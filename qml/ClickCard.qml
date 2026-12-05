@@ -189,6 +189,8 @@ Item {
             id: timeHalf
             visible: card.half === "time" && card.appDoc === null
             width: parent.width
+            // the body's height, so the page's tabs are pinned at its foot
+            height: card.bodyHeight
             appLinks: card.appLinks ? card.appLinks.names : null
             onAppRequested: pageId => card.openApp(pageId)
             doc: card.timeDoc
@@ -209,6 +211,7 @@ Item {
             id: spaceHalf
             visible: card.half === "space" && card.appDoc === null
             width: parent.width
+            height: card.bodyHeight
             appLinks: card.appLinks ? card.appLinks.unused : null
             taskOffered: card.task === "free-up-space"
             caches: card.apps && card.apps.caches ? card.apps.caches : null

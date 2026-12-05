@@ -270,9 +270,10 @@ def trend(card):
         rows.append({"label": label, "value": r.get("value", ""), "note": r.get("note", "")})  # fmt: skip
     lines = []
     for line in (card.get("chart") or {}).get("lines") or []:
-        name, _, number = str(line.get("text", "")).rpartition(" ")
-        if name and number.isdigit():
-            lines.append({"name": name, "below_text": f"{number} GiB"})
+        # "watch 50 GiB": the line's name, then where it is, as the chart says it
+        name, _, below = str(line.get("text", "")).partition(" ")
+        if name and below.removesuffix(" GiB").isdigit():
+            lines.append({"name": name, "below_text": below})
     line = (page.get("line") or {}).get("text", "")
     return {
         "schema": SCHEMA,

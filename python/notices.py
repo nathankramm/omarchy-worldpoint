@@ -3,7 +3,7 @@
 A warning is three lines: the fact (urgent for a read-only disk and for
 Critical or worse, else the text colour; it starts with a capital or a path),
 one plain sentence on what it means, and at most two quiet links ("What now
-›", "Ask your AI ›", "Rescan ›", "Why ›", "How to fix ›"). The full view shows
+›", "Ask your AI ›", "Rescan", "Why ›", "How to fix ›"). The full view shows
 all three under each page's hero. The Glance, passive, shows the fact and
 `glance`: one short sentence, and on the first warning the click hint, what
 a click on the bar icon does for it (D131): Cleanup for Low, Critical and
@@ -32,7 +32,7 @@ FACT_CHARS = 67
 STEP_CHARS = 54
 WHAT_NOW = "What now ›"
 ASK = "Ask your AI ›"
-RESCAN = "Rescan ›"
+RESCAN = "Rescan"
 WHY = "Why ›"
 HOW = "How to fix ›"
 BACK = "‹ Back"
@@ -291,8 +291,9 @@ def all_panels(facts, bin_path):
             step("Then update:", ["omarchy", "update"]),
         ], agent),
         "settings": panel("Level settings", [
-            step(f"Watch {lines.get('watch')}, Low {lines.get('low')}, Critical "
-                 f"{lines.get('critical')}: out of order."),
+            # each line with its unit (M147); the warning above says what is wrong
+            step(f"Watch {lines.get('watch')} GiB, Low {lines.get('low')} GiB, "
+                 f"Critical {lines.get('critical')} GiB."),
             step("Open the bar's widget settings for this disk."),
             step("Set Watch > Low > Critical > 10 GiB."),
         ], footer(HOW, [bin_path, "readme", README["settings"]])),

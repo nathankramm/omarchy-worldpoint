@@ -37,6 +37,10 @@ pixels.
     state    str     "ok" | "empty" | "missing" | "corrupt" | "error"
     message  str     "" when state is "ok"; otherwise ONE line to show instead
                      of the card body ("No screen time recorded yet", ...)
+    empty_text str   one sentence saying what the card will hold, when state
+                     is "missing" or "empty" (nothing recorded yet, nothing
+                     wrong); "" in every other state. A field only added: no
+                     schema bump (M91)
     as_of    str     local ISO time the card was computed for
     today    object  hero:
         key         str  "2026-10-05"
@@ -276,6 +280,10 @@ MESSAGES = {
     "empty": "Nothing tracked yet",
     "error": "Screen time could not be computed",
 }
+# What the card will hold once there is time to show, under the mark's line
+# drawing (run 7g): only where nothing is wrong and nothing is recorded yet.
+EMPTY_TEXT = "Each app's time on screen appears here as you use the computer."
+EMPTY_STATES = ("missing", "empty")
 
 
 # ---- time -------------------------------------------------------------------
@@ -1714,6 +1722,7 @@ def empty_card(state, now, message=None):
         "schema": SCHEMA,
         "state": state,
         "message": MESSAGES.get(state, "") if message is None else message,
+        "empty_text": EMPTY_TEXT if state in EMPTY_STATES else "",
         "as_of": now.isoformat(timespec="seconds"),
         "today": {
             "key": "",

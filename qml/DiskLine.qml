@@ -30,12 +30,15 @@ Item {
     readonly property bool alarming: line.levelId === "low" || line.levelId === "critical" || line.levelId === "blocked"
     // the words under the line: a warning's fact, or since when it stalled
     readonly property string note: line.live ? SpaceModel.diskNote(line.doc, line.stalled, line.nowSec) : ""
+    readonly property bool noteUrgent: line.live && SpaceModel.diskNoteUrgent(line.doc, line.stalled)
     // a click leads somewhere only when there is something to act on
     readonly property bool linked: line.alarming || line.note !== ""
     // the level's colour is the engine's, at 3:1 for graphics; as this small
     // text it moves toward the text colour as far as 4.5:1 needs
     readonly property color tint: line.alarming ? line.cardStyle.asText(SpaceModel.colourOf(line.doc.bar.colour, Commons.Color, line.doc.palette)) : line.cardStyle.muted
     readonly property real rowHeight: Math.ceil(metrics.height)
+    // with something to act on the line is a link: the control size
+    readonly property int lineSize: line.linked ? line.cardStyle.controlSize : line.cardStyle.noteSize
 
     visible: line.live
     width: parent ? parent.width : line.cardStyle.cardWidth
@@ -44,7 +47,7 @@ Item {
     FontMetrics {
         id: metrics
         font.family: line.cardStyle.fontFamily
-        font.pixelSize: Style.font.caption
+        font.pixelSize: line.cardStyle.controlSize
     }
 
     Row {
@@ -56,28 +59,33 @@ Item {
             cardStyle: line.cardStyle
             text: "Disk"
             color: line.tint
+            font.pixelSize: line.lineSize
         }
         CardCaption {
             cardStyle: line.cardStyle
             text: line.live ? line.doc.glance.hero_text : ""
             color: line.tint
+            font.pixelSize: line.lineSize
             tabular: true
         }
         CardCaption {
             cardStyle: line.cardStyle
             text: line.live ? line.doc.glance.hero_unit : ""
             color: line.tint
+            font.pixelSize: line.lineSize
         }
         CardCaption {
             cardStyle: line.cardStyle
             text: "free"
             color: line.tint
+            font.pixelSize: line.lineSize
         }
         CardCaption {
             cardStyle: line.cardStyle
             visible: trendText.text !== ""
             text: "·"
             color: line.tint
+            font.pixelSize: line.lineSize
         }
         CardCaption {
             id: trendText
@@ -86,6 +94,7 @@ Item {
             elide: Text.ElideRight
             text: line.live && line.doc.trend && line.doc.trend.line ? line.doc.trend.line.text : ""
             color: line.tint
+            font.pixelSize: line.lineSize
             tabular: true
         }
         CardCaption {
@@ -95,10 +104,12 @@ Item {
             width: line.linked ? implicitWidth : 0
             text: "›"
             color: line.tint
+            font.pixelSize: line.lineSize
         }
     }
 
-    // What is wrong, in words: urgent, as the card's own warnings are.
+    // What is wrong, in words: urgent only where the Space page's own
+    // warning is, else plain text.
     CardCaption {
         id: noteText
         cardStyle: line.cardStyle
@@ -107,7 +118,7 @@ Item {
         width: parent.width
         elide: Text.ElideRight
         text: line.note
-        color: line.cardStyle.asText(Commons.Color.urgent)
+        color: line.noteUrgent ? line.cardStyle.asText(Commons.Color.urgent) : line.cardStyle.foreground
     }
 
     // With something to act on the whole line is a link; while calm it is

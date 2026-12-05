@@ -4,6 +4,48 @@ What changes for the user, newest first: one `## <version>` entry per
 release. The top entry must be `manifest.json`'s `version`, or
 `tools/release.sh` refuses the release.
 
+## 0.9.2
+
+A new look for the card and the bar, from one rule: the easiest to read,
+and you can tell what everything is. Nothing was taken away; what is
+recorded and how did not change.
+
+- **The bar says the level in a word**: "Low 27G", "Critical 13G",
+  "Blocked 8G". Before, only the colour told them apart, and on a theme
+  without colour nothing did.
+- **Every size says its unit**: "free of 952 GiB" on Trend, "watch 50
+  GiB" on its chart, ".config +4.0 GiB" in the line about what changed.
+- **Trend's chart has a scale**: two faint lines with their sizes at the
+  left ("400 GiB", "800 GiB"), from 0, as the Time charts have.
+- **Usage opens on what is free**: "856.7 GiB free of 951.9 GiB", with
+  what is used on the line under it.
+- **Each app on a Time page has its own bar**: its share of the day, week,
+  month or year, under its name. The colour swatches and the one striped
+  bar above the list are gone.
+- **The charts say "not yet" with a dotted line.** A Time chart stands on
+  a line that is solid for the hours lived, has a ringed point at now and
+  is dotted for what is to come; the empty boxes are gone. Trend's
+  forecast is dotted the same way, its last measurement is ringed, and
+  its date no longer sits on its own line.
+- **Swap and Snapshots say what they are**: "memory kept on disk",
+  "earlier states to roll back to". The factory snapshot too.
+- **A warning reads as a warning**: what is wrong as a title, what it
+  means for you as a sentence in the normal text size.
+- **Everything you can click is larger**, and looks the same everywhere:
+  the tabs stand apart without dots, at one height on every page; Back is
+  in one place; a link that leaves the page ends in "›", and one that
+  does its work right there (Scan now, Keep, Copy) is underlined instead.
+- **Ask is in two groups**: Questions, then Jobs. A row is a row: it
+  lights up under the pointer instead of ending in "›".
+- **A page with nothing yet says what will appear**, under Worldpoint's
+  mark drawn in fine lines: before the first scan, and before any screen
+  time is recorded.
+- **Quiet text is easier to read on dark themes**, and the red of a
+  Critical bar or line is always visible (it was faint on two themes).
+- No words in capitals: "Low", "After updates", "Time".
+- The bars under the rows are a little thicker and sit under their own
+  name.
+
 ## 0.9.1
 
 - After a cleanup, the rows it changed read "measuring again" until they

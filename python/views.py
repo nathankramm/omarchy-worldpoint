@@ -16,18 +16,22 @@ STALE_LEDGER = 36 * 3600
 # hero counts); snapshots sit below a hairline, never in the totals (D54).
 GROUPS = (
     ("now", ""),
-    ("after", "AFTER UPDATES"),
+    ("after", "After updates"),
     ("rollback", ""),
-    ("sudo", "NOT MEASURED"),
+    ("sudo", "Not measured"),
 )
 UNMEASURED = "—"  # an unmeasured row's value; never a hero (D68)
 NOT_MEASURED = "not measured"
 NEVER_TEXT = "Not measured yet"
-# the one verb for a scan going on, as "scanned 10:06" and "Scan now ›" (M103)
+# What a page will hold once it has a scan, under the mark's line drawing
+# (run 7g): one sentence each, the engine's
+EMPTY_USAGE = "The first scan shows what takes the disk, largest first."
+EMPTY_CLEANUP = "The first scan shows what could be cleared, and what each frees."
+# the one verb for a scan going on, as "scanned 10:06" and "Scan now" (M103)
 RUNNING_TEXT = "Scanning…"
-SCAN_NOW = "Scan now ›"
+SCAN_NOW = "Scan now"
 ASK_AGENT = "Ask your AI ›"
-RESCAN = "Rescan ›"
+RESCAN = "Rescan"
 # Omarchy's own disk explorer since 4.5 (it replaced dua): a window on the
 # whole of /, other filesystems left out as Disktree does by default (M54)
 DISKTREE = {"text": "Open in Disktree ›", "argv": ["disktree", "/"]}
@@ -327,7 +331,7 @@ def reclaim_view(scan, now, cleanup=None, shared=None, reclaimable=None, expecte
     agent report set to totals only, a muted line says so above the footer
     (D127), beside Ask agent. Before
     the first scan: no hero number, the muted "Not measured yet" in its place,
-    and "Scan now ›" (D67, D68)."""
+    and "Scan now" (D67, D68)."""
     out = {
         "state": "never",
         "when_text": "",
@@ -337,6 +341,7 @@ def reclaim_view(scan, now, cleanup=None, shared=None, reclaimable=None, expecte
         "groups": [],
         **footers(action=SCAN_NOW, verb="scan"),
         "never_text": NEVER_TEXT,
+        "empty_text": EMPTY_CLEANUP,
         "running_text": RUNNING_TEXT,
         "receipt_text": "",
         "mode_text": TOTALS_ONLY if totals_only else "",
@@ -354,6 +359,7 @@ def reclaim_view(scan, now, cleanup=None, shared=None, reclaimable=None, expecte
     return {
         **out,
         "state": "ok",
+        "empty_text": "",
         "when_text": scanned_text(scan["measured_at"], now),
         "hero_text": units.gib_number(reclaimable),
         "groups": cleanup_groups(cats, shared),
@@ -393,7 +399,7 @@ MEASURED_ROWS = ("home", "system", "var", "swap", "snapshots", "metadata")
 
 def used_view(doc, now, level_colour, disktree, change="", grown=None):
     """The Usage tab (D64). Before the first scan: no hero number, the muted
-    "Not measured yet" in its place, and "Scan now ›" (D67, D68). A last run
+    "Not measured yet" in its place, and "Scan now" (D67, D68). A last run
     that did not finish is a warning with its own Rescan (D119). Its
     sub-line is the change line ("Used +22.1 GiB since Mon · Downloads
     +8.0"), and a link into Disktree at `grown`, the folder that grew, when
@@ -404,6 +410,10 @@ def used_view(doc, now, level_colour, disktree, change="", grown=None):
         "hero_text": "",
         "hero_unit": "GiB",
         "hero_caption": "",
+        # the headline as free space (run 7g), and the used figure beside it
+        "free_text": "",
+        "free_caption": "",
+        "used_text": "",
         "when_text": "",
         "sub_text": "",
         "sub_colour": "muted",
@@ -411,6 +421,7 @@ def used_view(doc, now, level_colour, disktree, change="", grown=None):
         "rows": [],
         **footers(action=SCAN_NOW, verb="scan"),
         "never_text": NEVER_TEXT,
+        "empty_text": EMPTY_USAGE,
         "running_text": RUNNING_TEXT,
         "scan_link": NO_LINK,
     }
@@ -435,9 +446,15 @@ def used_view(doc, now, level_colour, disktree, change="", grown=None):
         "state": "ok",
         # the hero and Free add up to the total as shown (D132)
         "hero_text": units.usage_number(units.tenths(disk) - tenths["free"]),
-        # with its unit: beside "Scan now ›" a bare "951.9" read as part
+        # with its unit: beside "Scan now" a bare "951.9" read as part
         # of the next words (plan §30)
         "hero_caption": f"used of {units.usage_number(units.tenths(disk))} GiB",
+        # the headline the page paints (run 7g): what is free, the Free
+        # row's own figure, of the same total; and what is used, in words
+        "free_text": units.usage_number(tenths["free"]),
+        "free_caption": f"free of {units.usage_number(units.tenths(disk))} GiB",
+        "used_text": f"{units.usage_number(units.tenths(disk) - tenths['free'])} GiB used",
+        "empty_text": "",
         "when_text": scanned_text(doc["measured_at"], now),
         "scan_link": SCAN_LINK,
         # a stale ledger says so; else what changed since the last look
@@ -461,6 +478,13 @@ FOLDER_ROWS = ("home", "system", "var")
 FIXED_SUBS = {
     "metadata": "file system bookkeeping",
     "reserved": "kept back by the file system",
+    "factory": "the system as first installed",
+}
+# What a name that is jargon means, beside the name (run 7g). Under 31
+# characters: a longer one meets the row's value on the narrowest card.
+MEANINGS = {
+    "swap": "memory kept on disk",
+    "snapshots": "earlier states to roll back to",
 }
 DIM_ROWS = ("remainder", "reserved", "metadata", "factory")
 
@@ -530,6 +554,7 @@ def used_row(row, doc, disk, level_colour, tenths, disktree=False):
     return {
         "id": rid,
         "label": used_label(row),
+        "qualifier": MEANINGS.get(rid, ""),
         "sub": sub,
         # the same line in parts, each folder a link into Disktree (24C)
         "sub_parts": links,

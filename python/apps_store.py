@@ -443,8 +443,8 @@ def caches_card(folders, home, pages, grew=None):
 
 # ---- J5: a page per app -----------------------------------------------------------
 
-TIME = "TIME"
-SPACE = "SPACE"
+TIME = "Time"
+SPACE = "Space"
 THIS_WEEK = "This week"
 WINDOW = "Last 90 days"
 LAST = "Last opened"
