@@ -4,6 +4,37 @@ What changes for the user, newest first: one `## <version>` entry per
 release. The top entry must be `manifest.json`'s `version`, or
 `tools/release.sh` refuses the release.
 
+## 0.9.3
+
+Every row says what the app is. No page, card or report shows a window's
+raw id any more: not a host ("mail.google.com"), not an app id
+("org.omarchy.agent"), not an extension's id, not a command ("gh").
+Nothing recorded changes: only the names shown do, and your own renames
+in `names.json` still win.
+
+- **Web apps take their launcher's name.** HEY, Zoom and every web app a
+  current Omarchy installs read by name, and so does one started by a
+  handler script, such as a Gmail made the way Omarchy makes HEY.
+- **A browser extension's window takes the extension's name** ("Bitwarden"),
+  read from the browser's own copy of it, without its tagline ("Honey", not
+  "Honey: Automated Coupons & Rewards"); where that cannot be read, the
+  browser's name.
+- **A command typed in a terminal reads "Terminal"**: `gh`, `git`, `ssh`,
+  `sudo`, `python3` and every other one are one row. A full-screen
+  terminal app keeps its own name: Claude Code, Neovim, Vim, Lazygit,
+  Yazi and the like, or the name its launcher gives it.
+- **Omarchy's own windows are named as Omarchy names them**: Agent,
+  Activity Monitor, About; a window of the same app family takes that
+  app's name.
+- **What nothing names is cleaned, never shown raw**: "Budget Now
+  Login", "Nautilus". GitHub, YouTube, LinkedIn and WhatsApp keep their
+  spelling, and a window named after a terminal app reads as that app
+  ("Neovim"). Rename any of them from the Ask page.
+- **A row still opens its app's page** when the row also holds a window
+  no app owns, such as the app's extension in your browser.
+- Rows that now share a name are one row: the many commands that were
+  each a row are one "Terminal" row with their time together.
+
 ## 0.9.2
 
 A new look for the card and the bar, from one rule: the easiest to read,

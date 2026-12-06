@@ -116,8 +116,16 @@ while the screen is locked or the screensaver is up, and across suspend; time
 while the screen is on counts, so lock the screen when you walk away with
 Stay awake on. Every average is all your history.
 
-Names come from `~/.config/omarchy/worldpoint/names.json`: rename, hide (into
-Other) or ignore (stop counting) an app by its stored key:
+Every row says what the app is, never a window's raw id: a web app takes
+its launcher's name (HEY, Zoom, Gmail), a browser extension's window the
+extension's own, and a command typed in a terminal reads **Terminal** unless
+it is a full-screen app with a name of its own (Claude Code, Neovim,
+Lazygit). Where nothing names a window, its id is cleaned into words
+("Budget Now Login").
+
+Your own names come from `~/.config/omarchy/worldpoint/names.json` and win
+over all of that: rename, hide (into Other) or ignore (stop counting) an app
+by its stored key:
 
 ```json
 { "rename": { "claude": "Claude Code" }, "hide": ["bash"], "ignore": ["steam_app_123456"] }

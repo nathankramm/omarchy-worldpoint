@@ -151,23 +151,38 @@ def unused_key(app):
     return ""
 
 
+def row_app(apps, keys):
+    """The one app a Time row is (M150), or None: exactly one matched app
+    has keys of its own under the row, and no other app has, or may have, any
+    key there. A key no app claims (an extension's window, a second window
+    of the app's that shares its name) takes nothing away: the row is still
+    that app's. A matched app shares no key with another (that is
+    "shared-id"), so a row that linked when all its keys had to be one
+    app's still links, to the same app."""
+    own = [a for a in apps if a["status"] == "matched" and keys & a["sure"]]
+    if len(own) != 1:
+        return None
+    others = [a for a in apps if a is not own[0] and keys & a["claims"]]
+    return None if others else own[0]
+
+
 def labels(engine, module, names, apps, days, today):
     """One row per name the Time card shows (the page per app's way in from a
     Day, Week, Month or Year row): every stored key under that name, their
-    time together, and the app they are, when every one of them is certainly
-    the same matched app's; else "", which the page says as unknown. The name
-    is the card's own, unescaped: it is looked up, never printed from here."""
+    time together, and the one app the row is (row_app); else "", which the
+    page says as unknown. The name is the card's own, unescaped: it is
+    looked up, never printed from here."""
     groups = {}
     for rec in days.values():
         for key in rec["apps"]:
             groups.setdefault(names.label(key), set()).add(key)
     out = []
     for label, keys in sorted(groups.items()):
-        same = [a for a in apps if a["status"] == "matched" and keys <= a["sure"]]
+        app = row_app(apps, keys)
         out.append({
             "name": label,
             "keys": sorted(keys),
-            "app": module.shown(program_of(same[0])) if len(same) == 1 else "",
+            "app": module.shown(program_of(app)) if app else "",
             **figures(engine, keys, days, today),
         })  # fmt: skip
     return out

@@ -200,18 +200,34 @@ far with a whole average day. Within max(5 min, 5 %) reads "≈". Before enough
 history: the date it will exist, if today and every coming period are tracked.
 All history, never a rolling window: the ‹ › pages show recent periods one by one.
 
-NAMES (TD17). A row's label is the first of: (1) names.json "rename" on the
-exact stored key, else without case when it hits exactly one stored key;
+NAMES (TD17, M149). A row's label is the first of: (1) names.json "rename" on
+the exact stored key, else without case when it hits exactly one stored key;
 (2) a curated built-in (claude -> Claude Code, the shells -> Terminal,
 nvim -> Neovim); (3) a desktop entry's plain Name= (XDG data dirs and the
-flatpak exports; matched by file id, else StartupWMClass, both without case,
-else for a web-app key by the host of a URL on the entry's Exec= line, the way
-Omarchy web apps launch; an ambiguous match is no match); (4) the pre-TD17
-defaults (google-chrome -> Chrome, ...), only when no desktop entry covers the
-key; (4b) for a key ending -wayland / -x11, the desktop lookup again without
-it (TD19b); (5) a fallback: a
-web app's host without "www.", a reverse-DNS id's last segment, a trailing
-"-wayland"/"-x11" dropped, case kept. Keys with the same label are one
+flatpak exports, then Omarchy's own launchers as it ships them; matched by
+file id, else StartupWMClass, both without case; else StartupWMClass trimmed
+as the tracker trims a web app's window, chrome-<host>__<path>-Default being
+chrome-<host>; else for a web-app key by the host of a URL on the entry's
+Exec= line or in the omarchy-webapp-handler-<x> script it runs; else by the
+window id its Exec= gives (--app-id=), by Omarchy's terminal class for the
+command (org.omarchy.<key>), or by an Exec= that runs the key and nothing
+else; an ambiguous match is no match); (4) the pre-TD17 defaults
+(google-chrome -> Chrome, ...), only when no desktop entry covers the key;
+(4b) for a key ending -wayland / -x11, the desktop lookup again without it
+(TD19b); (4c) a full-screen terminal app's own name (vim -> Vim, ...) and the
+few windows that are no app's (Hyprland's dialogs); (5) what the key's form
+says, never the raw key (python/app_names.py): a browser extension's window
+takes the extension's name from the browser's manifest, up to its tagline
+("Saver: coupons" is Saver, M150), else the browser's name, as a page
+opened from a file does; a web app its host's known label ("GitHub": the
+few fixed spellings are kept); org.omarchy.<command> the command's name by
+(2)-(4c), else "Terminal"; a reverse-DNS id the Name of the launcher whose
+id it extends, else the built-in name of the terminal app its last part is
+(org.preview.nvim -> Neovim, M150), else that part as words ("Nautilus"); a
+word with a dot that
+is no id, and a command found on the PATH, "Terminal"; a word with a capital
+or a space itself; any other word cleaned ("Budget Now Login"). Keys with
+the same label are one
 row. "hide" (same matching) folds an app into Other; so do apps under a
 minute and anything past six rows. Other is today's total minus the named
 rows, so the total never changes.
@@ -244,6 +260,8 @@ sys.path.insert(0, HERE)
 # Never write __pycache__ into the plugin folder: the shell reloads a local
 # plugin on any file written under it (docs/space-decisions.md D39).
 sys.dont_write_bytecode = True
+
+import app_names  # the names no launcher gives by id or class (M149)
 
 # The colour core both halves share (python/theme.py, beside this file).
 from theme import (
@@ -531,6 +549,8 @@ CURATED_NAMES = {
     "sh": "Terminal",
     "nvim": "Neovim",
 }
+# a built-in command name that, as an id's last part, may be another app's
+ID_WORDS_NOT_BUILT_IN = frozenset(["claude"])
 # The pre-TD17 defaults: used only when no desktop entry covers the key.
 LEGACY_NAMES = {
     "google-chrome": "Chrome",
@@ -542,6 +562,29 @@ LEGACY_NAMES = {
     "vivaldi": "Vivaldi",
     "librewolf": "LibreWolf",
     "org.telegram.desktop": "Telegram",
+}
+# Full-screen terminal apps with a name of their own (M149): a launcher's
+# Name comes first, and every other command typed in a terminal is Terminal.
+TERMINAL_APPS = {
+    "vim": "Vim", "vi": "Vim", "emacs": "Emacs", "nano": "Nano", "hx": "Helix",
+    "helix": "Helix", "micro": "Micro", "btop": "Btop", "htop": "Htop",
+    "top": "Top", "lazygit": "Lazygit", "lazydocker": "Lazydocker",
+    "yazi": "Yazi", "ranger": "Ranger", "nnn": "Nnn", "lf": "Lf",
+    "mc": "Midnight Commander", "tmux": "Tmux", "zellij": "Zellij",
+    "herdr": "Herdr", "k9s": "K9s", "tig": "Tig", "gitui": "GitUI",
+    "ncdu": "Ncdu", "gdu": "Gdu", "opencode": "OpenCode", "codex": "Codex",
+    "gemini": "Gemini CLI", "aider": "Aider", "amp": "Amp", "cliamp": "Cliamp",
+    "impala": "Impala", "bluetui": "Bluetui", "wiremix": "Wiremix",
+}  # fmt: skip
+# Windows that are no app's and have no launcher: Hyprland's own dialogs and
+# its nested session (the class is its backend's), Omarchy's About.
+KNOWN_WINDOWS = {
+    "hyprland-dialog": "Hyprland",
+    "hyprland-donate-screen": "Hyprland",
+    "hyprland-update-screen": "Hyprland",
+    "hyprland-welcome": "Hyprland",
+    "aquamarine": "Hyprland",
+    "org.omarchy.about": "About",
 }
 # agx's Model.js patterns: a Chromium web app shows its host, a reverse-DNS id
 # its last segment. Unlike agx the case is kept, so "com.anthropic.Claude"
@@ -702,19 +745,6 @@ def row_palette():
             "swatches": [to_three_to_one(c, bg) for c in OKABE_ITO], "other": other, "surface": bg}  # fmt: skip
 
 
-def fallback_name(key):
-    """The last resort: a web app's host (no "www."), a reverse-DNS id's last
-    segment, a trailing -wayland/-x11 dropped; the case is never changed."""
-    web = WEB_APP_RE.match(key)
-    if web:
-        host = web.group(2)
-        return host[4:] if host.lower().startswith("www.") and len(host) > 4 else host
-    base = strip_toolkit(key)
-    if REVERSE_DNS_RE.match(base):
-        return base.rsplit(".", 1)[1]
-    return base
-
-
 # ---- desktop entries (TD17) ----------------------------------------------------
 
 
@@ -796,8 +826,10 @@ def read_desktop_entry(path):
     return name, wm, hidden, exe
 
 
-def desktop_index(dirs):
-    """[(file id, Name, StartupWMClass, Exec URL hosts)] for the entries that count. The first
+def desktop_index(dirs, tools=()):
+    """[(file id, Name, StartupWMClass, hosts, Exec facts)] for the entries that
+    count: the hosts are those of the URLs on Exec=, or in the Omarchy web app
+    handler it runs (found in `tools`); the facts are app_names.exec_facts. The first
     dir holding a file id wins (XDG); a winning Hidden=true entry deletes the
     id, and an entry without a Name is skipped. An unusable file claims no id,
     so a lower dir's copy still counts."""
@@ -818,7 +850,7 @@ def desktop_index(dirs):
                 if entry is not None:
                     claimed[fid] = entry
     return [
-        (fid, e[0], e[1], exec_hosts(e[3]))
+        (fid, e[0], e[1], launch_hosts(e[3], tools), app_names.exec_facts(e[3]))
         for fid, e in sorted(claimed.items())
         if e[0] and not e[2]
     ]
@@ -840,24 +872,36 @@ def exec_hosts(exe):
     return frozenset(bare_host(h) for h in EXEC_URL_RE.findall(exe or ""))
 
 
+def launch_hosts(exe, tools):
+    """The hosts a launcher opens: on its Exec= line, or in the handler
+    script it runs (Omarchy's HEY and Zoom, a Gmail made the same way)."""
+    command = app_names.exec_facts(exe)[0]
+    return exec_hosts(exe) | app_names.handler_hosts(command, tools)
+
+
 def desktop_name(key, index):
     """The Name of the one entry whose file id, else whose StartupWMClass,
-    equals the key without case; else, for a web-app key (chrome-<host>...), of
-    the one entry whose Exec= opens a URL on that host (TD19b). Several entries
-    with different Names are no match (never guess); several with the same
-    Name are that Name."""
+    equals the key without case; else whose StartupWMClass is the key once
+    trimmed as the tracker trims a web app's window (M149); else, for a
+    web-app key (chrome-<host>...), of the one entry whose Exec= opens a URL
+    on that host (TD19b); else of the one entry that starts this window
+    (app_names.launched_name). Several entries with different Names are no
+    match (never guess); several with the same Name are that Name."""
     k = key.lower()
     for field in (0, 2):
         names = {e[1] for e in index if e[field] and e[field].lower() == k}
         if len(names) == 1:
             return names.pop()
+    trimmed = {e[1] for e in index if app_names.trimmed_class(e[2]) == k}
+    if len(trimmed) == 1:
+        return trimmed.pop()
     web = WEB_APP_RE.match(key)
     if web:
         host = bare_host(web.group(2))
         by_host = {e[1] for e in index if host in e[3]}
         if len(by_host) == 1:
             return by_host.pop()
-    return None
+    return app_names.launched_name(key, index)
 
 
 def strip_toolkit(key):
@@ -933,15 +977,32 @@ class Names:
         self.hidden = match_keys(dict.fromkeys(hide, True), stored)
         self.ignored = []  # names.json's ignore list: the report sets it
         self._desktop = None  # read on first use, once per run
+        self._tools = []
         self._resolved = {}
 
     def desktop(self):
+        """The launchers, in two tiers: the XDG folders', then Omarchy's own
+        as it ships them, asked only when the first tier names nothing."""
         if self._desktop is None:
-            self._desktop = desktop_index(desktop_dirs())
+            tools = app_names.command_dirs()
+            self._tools = tools
+            self._desktop = (
+                desktop_index(desktop_dirs(), tools),
+                desktop_index(app_names.omarchy_app_dirs(), tools),
+            )
         return self._desktop
 
+    def launcher(self, key):
+        for index in self.desktop():
+            name = desktop_name(key, index)
+            if name:
+                return name
+        return None
+
     def resolve(self, key):
-        """(label, source): rename, builtin, desktop or fallback (TD17)."""
+        """(label, source): rename, builtin or desktop (TD17); else what
+        the key's own form says (M149): extension, browser, terminal,
+        cleaned or kept. Never the raw key of a web app, an id or a command."""
         if key not in self._resolved:
             self._resolved[key] = self._first_hit(key)
         return self._resolved[key]
@@ -950,9 +1011,13 @@ class Names:
         hit = self.renamed.get(key)
         if hit:
             return hit[0], "rename"
+        return self._named(key) or self._unnamed(key)
+
+    def _named(self, key):
+        """A certain name: a built-in or a launcher's, or None."""
         if key in CURATED_NAMES:
             return CURATED_NAMES[key], "builtin"
-        name = desktop_name(key, self.desktop())
+        name = self.launcher(key)
         if name:
             return name, "desktop"
         if key in LEGACY_NAMES:
@@ -960,10 +1025,78 @@ class Names:
         # imv-wayland is imv: retry the desktop lookup without the toolkit (TD19b)
         base = strip_toolkit(key)
         if base != key:
-            name = desktop_name(base, self.desktop())
+            name = self.launcher(base)
             if name:
                 return name, "desktop"
-        return fallback_name(key), "fallback"
+        if key in TERMINAL_APPS:
+            return TERMINAL_APPS[key], "builtin"
+        if key in KNOWN_WINDOWS:
+            return KNOWN_WINDOWS[key], "builtin"
+        return None
+
+    def _unnamed(self, key):
+        """What the key's own form says when nothing names it (M149)."""
+        ext = app_names.EXTENSION_RE.match(key)
+        if ext:
+            name, browser = app_names.extension(
+                ext.group(1), ext.group(2), ext.group(3), app_names.browser_home()
+            )
+            if name:
+                return name, "extension"
+            return self._browser(ext.group(1), browser), "browser"
+        local = app_names.LOCAL_PAGE_RE.match(key)
+        if local:
+            return self._browser(local.group(1), ""), "browser"
+        web = WEB_APP_RE.match(key)
+        if web:
+            name = app_names.host_name(web.group(2))
+            if name:
+                return name, "cleaned"
+            return self._browser(key.split("-", 1)[0], ""), "browser"
+        base = strip_toolkit(key)
+        command = app_names.omarchy_command(base)
+        if command:
+            # Omarchy's terminal window for a command: that command's name,
+            # and Terminal for one with none
+            return self._named(command) or (app_names.TERMINAL, "terminal")
+        if REVERSE_DNS_RE.match(base):
+            for index in self.desktop():
+                name = app_names.family_name(base, index)
+                if name:
+                    return name, "desktop"
+            return self._built_in(base) or (
+                app_names.id_name(base) or app_names.UNNAMED,
+                "cleaned",
+            )
+        self.desktop()
+        if app_names.is_window_id(base):
+            return self._built_in(base) or app_names.plain_word(base, self._tools)
+        return app_names.plain_word(base, self._tools)
+
+    def _built_in(self, window_id):
+        """A terminal app's built-in name for a window id's last part,
+        before it is cleaned: org.preview.nvim is Neovim, as nvim is. Never
+        "Terminal" (an id that ends in a shell's name is no typed command),
+        and never for "claude": an id that ends so is as likely the desktop
+        app's as the command's."""
+        word = app_names.id_part(window_id).lower()
+        if word in ID_WORDS_NOT_BUILT_IN:
+            return None
+        for table in (CURATED_NAMES, TERMINAL_APPS):
+            name = table.get(word)
+            if name and name != app_names.TERMINAL:
+                return name, "builtin"
+        return None
+
+    def _browser(self, prefix, holder):
+        """The name of the browser a window is in: the one that holds the
+        extension, else the one browser of that prefix a launcher names,
+        else "Browser". Chromium's windows say "chrome" as Chrome's do."""
+        keys = [holder] if holder else app_names.BROWSER_KEYS.get(prefix.lower(), ())
+        named = [k for k in keys if k in self.renamed or self.launcher(k)]
+        if holder or len(keys) == 1:
+            return self.resolve(keys[0])[0]
+        return self.resolve(named[0])[0] if len(named) == 1 else app_names.BROWSER
 
     def label(self, key):
         return self.resolve(key)[0]
@@ -2383,7 +2516,8 @@ def keys_table(hist, now, days, names):
         for k, ms in day_apps(hist, today - datetime.timedelta(days=i)).items():
             sums[k] = sums.get(k, 0) + ms
     # Columns are separated by two or more spaces: key, time, label, source
-    # (rename | builtin | desktop | fallback), then notes ("case" for a
+    # (rename | builtin | desktop | extension | browser | terminal | cleaned |
+    # kept), then notes ("case" for a
     # case-insensitive rename, "hidden").
     out = []
     for k, ms in sorted(sums.items(), key=lambda kv: (-kv[1], kv[0])):
