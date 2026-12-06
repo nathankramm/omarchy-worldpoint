@@ -227,10 +227,13 @@ def used_text(total):
 
 
 def full_text(old, new, total=None):
-    """Trend's breakdown (D118): "Used +22.1 GiB: Downloads +8.0 · .cache +6.1
-    · other +3.0"."""
+    """Trend's breakdown (D118): "Used +22.1 GiB: Downloads +8.0 GiB · .cache
+    +6.1 · other +3.0", the unit on the list's first number (M152)."""
     total, parts = breakdown(old, new, total)
-    words = " · ".join(f"{label} {tenths_word(t)}" for label, t, _ in parts)
+    words = " · ".join(
+        f"{label} {tenths_word(t)}" + (" GiB" if at == 0 else "")
+        for at, (label, t, _) in enumerate(parts)
+    )
     return f"{used_text(total)}: {words}" if words else used_text(total)
 
 

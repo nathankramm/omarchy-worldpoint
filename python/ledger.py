@@ -214,7 +214,8 @@ def remainder_sub(doc):
 
 
 def child_names(row, shown):
-    """'Code 310 · Videos 260 · .local 96 · other 76' (whole GiB), adding up to
+    """'Code 310 GiB · Videos 260 · .local 96 · other 76' (whole GiB, the
+    unit on the first number, M152), adding up to
     the row's displayed reading (`shown`, in tenths: D83's split) in whole
     GiB, half up (D85, D92: /var at 8.49 GiB reads 8.5, so its parts share
     9): its biggest folders that read at least 1 on their own (D68), then
@@ -224,9 +225,10 @@ def child_names(row, shown):
 
 
 def child_parts(row, shown):
-    """child_names' parts, each with its folder: [("Code 310", "<home>/n/Code"),
-    ..., ("other 76", "")]. The folder is where the card opens Disktree
-    (run 7f, 24C); "other" has none."""
+    """child_names' parts, each with its folder: [("Code 310 GiB",
+    "<home>/n/Code"), ..., ("other 76", "")]. The folder is where the card
+    opens Disktree (run 7f, 24C); "other" has none. The first part shown
+    says the unit for the line (M152)."""
     picks = [c for c in row["children"][:3] if units.whole_gib(c["bytes"]) != "0"]
     if not picks:
         return []
@@ -241,8 +243,12 @@ def child_parts(row, shown):
         parts.append(other)
     total = (max(shown, 0) + 5) // 10
     shares = units.apportion(parts, total, per=1, keep_nonzero=False)
-    return [
+    shown_parts = [
         (f"{n} {share}", folder)
         for n, share, folder in zip(names, shares, folders, strict=True)
         if share
+    ]
+    return [
+        (f"{text} GiB" if at == 0 else text, folder)
+        for at, (text, folder) in enumerate(shown_parts)
     ]

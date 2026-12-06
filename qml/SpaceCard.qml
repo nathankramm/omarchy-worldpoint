@@ -384,6 +384,12 @@ Item {
         // two sides would come closer than the gap ("148.4 GiB used of 951.9
         // GiB" beside "Scan now scanned yesterday 23:36", plan §30).
         readonly property bool stacked: hc.live && hero.number !== "" && heroRow.width + hc.sideGap + heroSide.width > hero.width
+        // What stands at the left of that line once the right side has
+        // moved under (M153): Usage's "145.7 GiB used", so the header reads
+        // in order and the right side is not alone on its line. Only where
+        // the two fit the gap apart: else the page keeps it on its own line.
+        property string underText: ""
+        readonly property bool shares: hero.stacked && hero.underText !== "" && heroUnder.implicitWidth + hc.sideGap + heroSide.width <= hero.width
         width: parent ? parent.width : hc.cardWidth
         // without a card the line wraps (an engine error must be read whole)
         height: !hc.live ? fallbackLine.implicitHeight : Math.ceil(displayMetrics.height) + (hero.stacked ? Math.ceil(controlMetrics.height) : 0)
@@ -427,6 +433,15 @@ Item {
                 anchors.baseline: heroNumber.baseline
                 text: hero.caption
             }
+        }
+
+        CardCaption {
+            id: heroUnder
+            objectName: "usedFigure"
+            visible: hero.shares
+            // on the right side's baseline (pixels: that text is in its Row)
+            y: heroSide.y + heroRight.y + heroRight.baselineOffset - heroUnder.baselineOffset
+            text: hero.underText
         }
 
         Row {
@@ -1418,6 +1433,8 @@ Item {
             readonly property bool free: hc.used !== null && (hc.used.free_text || "") !== ""
             number: hc.used ? (free ? hc.used.free_text : hc.used.hero_text) : ""
             caption: hc.used ? (free ? hc.used.free_caption : hc.used.hero_caption) : ""
+            // not while a scan runs: the line under says nothing of use then
+            underText: free && !hc.scanning ? hc.used.used_text : ""
         }
         Warnings {}
 
@@ -1425,8 +1442,9 @@ Item {
             view: hc.used
         }
 
-        // The sub-line: what is used (M145), then a stale ledger's age,
-        // else what changed since the last look. Where the engine names
+        // The sub-line: what is used (M145; on the header's own second
+        // line where the scan line moved there, M153), then a stale
+        // ledger's age, else what changed since the last look. Where the engine names
         // the folder that grew, that part is a link that opens Disktree
         // there (M72): the chevron, the hand and the accent on hover say so.
         Item {
@@ -1443,7 +1461,7 @@ Item {
                 objectName: "usedFigure"
                 visible: text !== ""
                 anchors.baseline: usedSubText.baseline
-                text: usedHero.free ? hc.used.used_text : ""
+                text: usedHero.free && !usedHero.shares ? hc.used.used_text : ""
             }
             CardCaption {
                 id: usedDot

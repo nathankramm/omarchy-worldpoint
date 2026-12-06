@@ -4,6 +4,22 @@ What changes for the user, newest first: one `## <version>` entry per
 release. The top entry must be `manifest.json`'s `version`, or
 `tools/release.sh` refuses the release.
 
+## 0.9.4
+
+Three small things on the card. Nothing recorded changes.
+
+- **Usage's header reads in order.** When "Scan now · scanned yesterday
+  22:42" does not fit beside the headline and moves under it, "145.7 GiB
+  used" now stands at the left of that same line. Before, the scan stood
+  alone at the right and the used figure alone on a line below.
+- **Two lists of sizes say their unit**, once, after the first number: the
+  folders under Home, System and /var (".config 15 GiB · .local 13 ·
+  .cache 3 · other 6"), and what a big change on Trend was made of ("Used
+  −4.3 GiB: .config −7.2 GiB · .local +2.9").
+- **A terminal app is one row.** A window named after a terminal app
+  reads exactly as that app does: btop is one row under its launcher's
+  name, or "btop" where it has none.
+
 ## 0.9.3
 
 Every row says what the app is. No page, card or report shows a window's

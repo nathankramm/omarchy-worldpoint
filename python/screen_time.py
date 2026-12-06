@@ -222,8 +222,9 @@ takes the extension's name from the browser's manifest, up to its tagline
 opened from a file does; a web app its host's known label ("GitHub": the
 few fixed spellings are kept); org.omarchy.<command> the command's name by
 (2)-(4c), else "Terminal"; a reverse-DNS id the Name of the launcher whose
-id it extends, else the built-in name of the terminal app its last part is
-(org.preview.nvim -> Neovim, M150), else that part as words ("Nautilus"); a
+id it extends, else, where its last part is a terminal app's command, what
+that command reads by (2)-(4c) (org.preview.btop reads as btop does, M151),
+else that part as words ("Nautilus"); a
 word with a dot that
 is no id, and a command found on the PATH, "Terminal"; a word with a capital
 or a space itself; any other word cleaned ("Budget Now Login"). Keys with
@@ -549,8 +550,8 @@ CURATED_NAMES = {
     "sh": "Terminal",
     "nvim": "Neovim",
 }
-# a built-in command name that, as an id's last part, may be another app's
-ID_WORDS_NOT_BUILT_IN = frozenset(["claude"])
+# a terminal app's command that, as an id's last part, may be another app's
+ID_WORDS_NOT_A_COMMAND = frozenset(["claude"])
 # The pre-TD17 defaults: used only when no desktop entry covers the key.
 LEGACY_NAMES = {
     "google-chrome": "Chrome",
@@ -565,9 +566,10 @@ LEGACY_NAMES = {
 }
 # Full-screen terminal apps with a name of their own (M149): a launcher's
 # Name comes first, and every other command typed in a terminal is Terminal.
+# btop writes its own name without a capital (M151).
 TERMINAL_APPS = {
     "vim": "Vim", "vi": "Vim", "emacs": "Emacs", "nano": "Nano", "hx": "Helix",
-    "helix": "Helix", "micro": "Micro", "btop": "Btop", "htop": "Htop",
+    "helix": "Helix", "micro": "Micro", "btop": "btop", "htop": "Htop",
     "top": "Top", "lazygit": "Lazygit", "lazydocker": "Lazydocker",
     "yazi": "Yazi", "ranger": "Ranger", "nnn": "Nnn", "lf": "Lf",
     "mc": "Midnight Commander", "tmux": "Tmux", "zellij": "Zellij",
@@ -1064,29 +1066,29 @@ class Names:
                 name = app_names.family_name(base, index)
                 if name:
                     return name, "desktop"
-            return self._built_in(base) or (
+            return self._terminal_app(base) or (
                 app_names.id_name(base) or app_names.UNNAMED,
                 "cleaned",
             )
         self.desktop()
         if app_names.is_window_id(base):
-            return self._built_in(base) or app_names.plain_word(base, self._tools)
+            return self._terminal_app(base) or app_names.plain_word(base, self._tools)
         return app_names.plain_word(base, self._tools)
 
-    def _built_in(self, window_id):
-        """A terminal app's built-in name for a window id's last part,
-        before it is cleaned: org.preview.nvim is Neovim, as nvim is. Never
-        "Terminal" (an id that ends in a shell's name is no typed command),
-        and never for "claude": an id that ends so is as likely the desktop
-        app's as the command's."""
+    def _terminal_app(self, window_id):
+        """For a window id whose last part is a terminal app's command,
+        what that command itself reads (M151): org.preview.btop is btop,
+        its launcher's Name where one names it, else its built-in name, so
+        the app is one row. Never "Terminal" (an id that ends in a shell's
+        name is no typed command), and never for "claude": an id that ends
+        so is as likely the desktop app's as the command's."""
         word = app_names.id_part(window_id).lower()
-        if word in ID_WORDS_NOT_BUILT_IN:
+        if word in ID_WORDS_NOT_A_COMMAND:
             return None
-        for table in (CURATED_NAMES, TERMINAL_APPS):
-            name = table.get(word)
-            if name and name != app_names.TERMINAL:
-                return name, "builtin"
-        return None
+        own = CURATED_NAMES.get(word) or TERMINAL_APPS.get(word)
+        if not own or own == app_names.TERMINAL:
+            return None
+        return self._named(word)
 
     def _browser(self, prefix, holder):
         """The name of the browser a window is in: the one that holds the
