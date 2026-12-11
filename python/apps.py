@@ -103,7 +103,8 @@ def time_of(engine, app, days, today):
     if app["status"] not in ("matched", "never-used"):
         return {"time": UNKNOWN, "week_ms": None, "week_text": UNKNOWN,
                 "window_ms": None, "window_text": UNKNOWN, "last_day": "",
-                "last_text": UNKNOWN}  # fmt: skip
+                "last_text": UNKNOWN, "ran_week_ms": None, "ran_week_text": UNKNOWN,
+                "ran_how_text": "", "periods": {}}  # fmt: skip
     keys = app["sure"] if app["status"] == "matched" else set()
     return figures(engine, keys, days, today)
 
@@ -127,8 +128,13 @@ def figures(engine, keys, days, today):
             window += ms
         if day >= monday:
             week += ms
+    ran, how, ledger = ran_this_week(keys, days, monday, now)
     return {
+        "periods": periods_of(engine, keys, days, today),
         "time": "known",
+        "ran_week_ms": ran if ledger else None,
+        "ran_week_text": engine.fmt(ran) if ledger else NO_LEDGER,
+        "ran_how_text": how_text(how),
         "week_ms": week,
         "week_text": engine.fmt(week),
         "window_ms": window,
@@ -138,6 +144,86 @@ def figures(engine, keys, days, today):
         if last
         else never_text(engine, days, today),
     }
+
+
+NO_LEDGER = "no ledger yet"
+HOW_WORDS = {
+    "front": "in front",
+    "worked": "worked",
+    "played": "played",
+    "busy": "busy",
+}
+HOW_ORDER = ("worked", "played", "busy", "front")
+
+
+def how_text(how):
+    """What the app did, in the Ledger page's words and order (M154)."""
+    return " · ".join(HOW_WORDS[h] for h in HOW_ORDER if h in how)
+
+
+def period_starts(today):
+    """Where each of the Time half's current periods begins: today, this
+    week (Monday on), this month, this year (M163)."""
+    return {"today": today, "week": week_start(today), "month": today.replace(day=1),
+            "year": today.replace(month=1, day=1)}  # fmt: skip
+
+
+def periods_of(engine, keys, days, today):
+    """{period: its figures} for the App page's Day · Week · Month · Year
+    (M163): the keys' credit ("used", the card's time), their full time in
+    the ledger and its tags, each with its own minutes (M162). Only the
+    current period of each: an App page is worked out in the background."""
+    now = today.isoformat()
+    out = {}
+    for kind, start in period_starts(today).items():
+        first = start.isoformat()
+        used = sum(engine.as_ms(rec["apps"].get(k)) for day, rec in days.items()
+                   if first <= day <= now for k in keys)  # fmt: skip
+        ran, tags, ledger = ran_in_period(keys, days, first, now)
+        out[kind] = {"used_ms": used, "used_text": engine.fmt(used),
+                     "ran_ms": ran if ledger else None,
+                     "ran_text": engine.fmt(ran) if ledger else NO_LEDGER,
+                     # "used" says the page's own figure for the period
+                     "tags_text": engine.ledger_view.tags_text(tags, engine.fmt, engine.fmt(used))}  # fmt: skip
+    return out
+
+
+def ran_in_period(keys, days, first, now):
+    """(ms, {tag: ms}, whether any day of it has a ledger): the keys' full
+    time from the days' ledger blocks, overlaps kept, and their tags."""
+    ms, tags, ledger = 0, {}, False
+    for day, rec in days.items():
+        block = rec.get("ledger") if isinstance(rec, dict) else None
+        if not (first <= day <= now and isinstance(block, dict)):
+            continue
+        ledger = True
+        for k in keys:
+            entry = (block.get("ran") or {}).get(k)
+            if not (isinstance(entry, dict) and isinstance(entry.get("ms"), int)):
+                continue
+            ms += entry["ms"]
+            for tag, v in (entry.get("tags") or {}).items():
+                if isinstance(v, int) and v > 0:
+                    tags[tag] = tags.get(tag, 0) + v
+    return ms, tags, ledger
+
+
+def ran_this_week(keys, days, monday, now):
+    """(ms, what it did, whether any day this week has a ledger): the keys'
+    full time this week from the days' ledger blocks, overlaps kept (M154):
+    the App page's "ran in all" beside its card time."""
+    ms, how, ledger = 0, set(), False
+    for day, rec in days.items():
+        block = rec.get("ledger") if isinstance(rec, dict) else None
+        if not (monday <= day <= now and isinstance(block, dict)):
+            continue
+        ledger = True
+        for k in keys:
+            entry = (block.get("ran") or {}).get(k)
+            if isinstance(entry, dict) and isinstance(entry.get("ms"), int):
+                ms += entry["ms"]
+                how |= set(entry.get("how") or ())
+    return ms, how, ledger
 
 
 def unused_key(app):
@@ -175,10 +261,12 @@ def labels(engine, module, names, apps, days, today):
     groups = {}
     for rec in days.values():
         for key in rec["apps"]:
-            groups.setdefault(names.label(key), set()).add(key)
+            # one app is one row, whichever of its keys (M172)
+            groups.setdefault(names.group(key), set()).add(key)
     out = []
-    for label, keys in sorted(groups.items()):
-        app = row_app(apps, keys)
+    named = sorted((names.label(min(keys)), sorted(keys)) for keys in groups.values())
+    for label, keys in named:
+        app = row_app(apps, set(keys))
         out.append({
             "name": label,
             "keys": sorted(keys),

@@ -108,28 +108,6 @@ def read_year(path):
     return {}
 
 
-PREFERRED_FILE = "preferred-days.json"
-
-
-def preferred_days(directory):
-    """M75: the days whose archived record stands in for the tracker's own
-    (python/screen_time.py reads the same list): {"schema": 1, "days": [...]}
-    in <directory>/preferred-days.json. A list that cannot be read is empty."""
-    try:
-        with open(os.path.join(directory, PREFERRED_FILE), "rb") as f:
-            doc = json.loads(f.read().decode("utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
-        return frozenset()
-    if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
-        return frozenset()
-    days = doc.get("days")
-    return frozenset(
-        k
-        for k in (days if isinstance(days, list) else ())
-        if isinstance(k, str) and is_day_key(k)
-    )
-
-
 def write_year(path, days):
     directory = os.path.dirname(path)
     tmp = os.path.join(directory, f".archive-{secrets.token_hex(8)}.tmp")
@@ -168,17 +146,11 @@ def archive(directory, days):
     except OSError as e:
         print(f"archive_days: {directory}: {e}", file=sys.stderr)
     written, ok = [], True
-    keep = preferred_days(directory)
     for year in sorted(by_year):
         path = os.path.join(directory, f"{year}.json")
         try:
             merged = read_year(path)
             for key, day in by_year[year].items():
-                # M75: a preferred day's archived record is the day. The
-                # tracker's own part of it never replaces that; it is still
-                # reported written, so the tracker lets its copy go.
-                if key in keep and key in merged:
-                    continue
                 merged[key] = day  # replace, never add: idempotent
             write_year(path, merged)
             written += sorted(by_year[year])

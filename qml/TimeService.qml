@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
+import Quickshell.Services.Mpris
 import "../js/Model.js" as Model
 import "../js/State.js" as State
 
@@ -24,7 +25,7 @@ Item {
     // the version it expects (BarWidget.qml expectedServiceVersion) and asks for
     // a restart when they differ. Screen Time 0.9.0's Service had no such property.
     // Bump both together whenever Service.qml, Model.js or State.js change.
-    readonly property int serviceVersion: 3
+    readonly property int serviceVersion: 6
     // Passed explicitly; QML JS modules don't share imports.
     readonly property var stateModel: Model
 
@@ -222,6 +223,8 @@ Item {
             "service_version": root.serviceVersion,
             "history_read_only": root.historyReadOnly,
             "history_notice": root.historyNotice,
+            "fresh_start": root.freshMove === null ? null : (root.freshMove.ok === true ? "ok" : "failed"),
+            "fresh_notice": root.freshNotice,
             "stored_keys": Model.storedKeyCount(root.days),
             "ignored_apps": root.ignoredApps.length,
             "names": {
@@ -231,10 +234,19 @@ Item {
         };
     }
 
-    // `timeout` bounds a hung run; the next tick starts a fresh one.
+    // `timeout` bounds a hung run; the next tick starts a fresh one. Today's
+    // records as the ledger holds them this minute go in on stdin (M154):
+    // history.json gets them only when a run closes, so an idle minute writes
+    // nothing.
     Process {
         id: engineProc
-        command: ["timeout", "20", root.python, root.enginePath, "card"]
+        property string live: ""
+        command: ["timeout", "20", root.python, root.enginePath, "card", "--live", "-"]
+        stdinEnabled: true
+        onStarted: {
+            write(live + "\n");
+            live = "";
+        }
         stdout: StdioCollector {
             id: engineOut
             waitForEnd: true
@@ -242,17 +254,211 @@ Item {
         onExited: root.applyEngineOutput(engineOut.text)
     }
 
+    // While the ledger answers, each answer runs the engine (onLedgerOutput):
+    // the timer stands down so the card's engine starts once a minute, not
+    // twice, and takes over again when the ledger cannot answer.
     Timer {
         id: engineTimer
         interval: 60000
         repeat: true
-        running: true
+        running: root.ledgerState === null || root.ledgerFailures > 0
         triggeredOnStart: true
-        onTriggered: {
-            if (!engineProc.running)
-                engineProc.running = true;
+        onTriggered: root.runEngine()
+    }
+
+    function runEngine() {
+        if (engineProc.running)
+            return;
+        engineProc.live = JSON.stringify({
+            "days": root.ledgerRecords
+        });
+        engineProc.running = true;
+    }
+
+    // ---- The ledger (M154) -------------------------------------------------
+    // Once a minute, just after it turns, python/minute_ledger.py takes what
+    // this file observed since the last tick (each app's time in front, the
+    // input-only idle monitor's changes, the players playing, the lock) and
+    // decides: it labels the minutes, writes the ledger's runs when they
+    // close, and hands back the days' records, which history.json takes.
+    readonly property string ledgerPath: root.localPath("../python/minute_ledger.py")
+    property var ledgerState: null
+    property var ledgerRecords: ({})
+    property string ledgerNotice: ""
+    property var frontSeen: null
+    property var idleEdges: []
+    property var playingSince: ({})
+    property var playedSeen: ({})
+    // M162: the apps with a window open since the last tick
+    property var openSeen: []
+    property var steamSeen: []
+    property int ledgerFailures: 0
+
+    // Input only: with respectInhibitors false the compositor's input-idle
+    // notification ignores stay-awake and every inhibitor (M154), so a
+    // caffeinated night is not use. A compositor without it falls back to
+    // respecting inhibitors; the engine checks which (observe.input_only).
+    IdleMonitor {
+        id: inputMonitor
+        enabled: root.ready
+        timeout: 300
+        respectInhibitors: false
+        onIsIdleChanged: root.idleEdges = root.idleEdges.concat([[Date.now(), inputMonitor.isIdle]])
+    }
+
+    function playersNow() {
+        var out = [];
+        var list = Mpris.players ? Mpris.players.values : [];
+        for (let i = 0; i < list.length; i++) {
+            let p = list[i];
+            out.push({
+                "key": p.desktopEntry || p.identity || "",
+                "playing": p.isPlaying === true
+            });
+        }
+        return out;
+    }
+
+    function windowIds() {
+        var out = [];
+        var list = Model.modelValues(ToplevelManager.toplevels);
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].appId)
+                out.push(list[i].appId);
+        }
+        return out;
+    }
+
+    // M165: every window as its id and title, for a Steam game's: only the
+    // tick can name one, from its manifest or its title
+    function windowsNow() {
+        var out = [];
+        var list = Model.modelValues(ToplevelManager.toplevels);
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].appId)
+                out.push({
+                    "appId": list[i].appId,
+                    "title": list[i].title || ""
+                });
+        }
+        return out;
+    }
+
+    function ledgerInput(stopped) {
+        var now = Date.now();
+        var front = Model.frontNow(root.today, root.activeApp, root.activeStart, now);
+        var inp = {
+            "state": root.ledgerState,
+            "at": now,
+            "stopped": stopped === true,
+            "input_only": true,
+            "idle_now": inputMonitor.isIdle,
+            "idle_edges": root.idleEdges,
+            "front": root.frontSeen === null ? {} : Model.frontDeltas(root.frontSeen, front),
+            "playing": root.playedSeen,
+            "locked": root.sessionLocked || root.screensaverActive,
+            "open": Model.openKeys(root.windowIds(), root.ignoredApps, root.openSeen),
+            "steam": Model.steamWindows(root.windowsNow(), root.ignoredApps, root.steamSeen),
+            "ignored": root.ignoredApps
+        };
+        root.frontSeen = front;
+        root.openSeen = [];
+        root.steamSeen = [];
+        root.idleEdges = [];
+        root.playedSeen = Object.assign({}, root.playingSince);
+        return JSON.stringify(inp);
+    }
+
+    function onLedgerOutput(text) {
+        var out = null;
+        try {
+            out = JSON.parse(text);
+        } catch (e) {
+            out = null;
+        }
+        if (!out || typeof out !== "object" || !out.state) {
+            root.ledgerFailures++;
+            if (root.ledgerFailures === 1)
+                console.warn("worldpoint: the ledger's tick gave no answer; it tries again next minute");
+            return;
+        }
+        root.ledgerFailures = 0;
+        root.ledgerState = out.state;
+        root.ledgerOwner = out.owner === true;
+        root.ledgerNotice = out.notice || "";
+        // M180: a record for a day older than those kept goes into the days
+        // before the trim. Only once the history is loaded: the tick hands
+        // such a day back until history.json holds it.
+        let days = root.ready ? Model.takeOlder(root.days, out.records, root.todayKey) : root.days;
+        let older = days !== root.days;
+        root.days = days;
+        root.ledgerRecords = Model.keepRecords(root.ledgerRecords, out.records, root.todayKey);
+        if (out.persist || older)
+            root.persist();
+        root.runEngine();
+    }
+
+    Process {
+        id: ledgerProc
+        property string request: ""
+        command: ["timeout", "40", root.python, root.ledgerPath, "tick"]
+        stdinEnabled: true
+        onStarted: {
+            write(request + "\n");
+            request = "";
+        }
+        stdout: StdioCollector {
+            id: ledgerOut
+            waitForEnd: true
+        }
+        onExited: {
+            root.ledgerSent = "";
+            root.onLedgerOutput(ledgerOut.text);
         }
     }
+
+    Timer {
+        id: ledgerTimer
+        interval: Model.msToNextMinute(Date.now())
+        running: root.ready && !root.historyReadOnly && !root.lettingGo
+        onTriggered: {
+            if (!ledgerProc.running) {
+                root.ledgerSent = root.ledgerInput(false);
+                ledgerProc.request = root.ledgerSent;
+                ledgerProc.running = true;
+            }
+            ledgerTimer.interval = Model.msToNextMinute(Date.now());
+            ledgerTimer.restart();
+        }
+    }
+
+    // M174: a shell that is asked to stop (an update, `omarchy restart
+    // shell`) leaves the tick input it would have sent next, and the next
+    // shell's first tick carries on from it: no minute reads Not recorded.
+    // Only the shell that writes the ledger leaves one, and none while a
+    // letting-go holds the files. One blocking write, because nothing
+    // started here would outlive the shell. Measured on Quickshell 0.3.2:
+    // an exit asked for over IPC runs this; a signal does not, and that
+    // stop stays a crash's.
+    property bool ledgerOwner: false
+    property string ledgerSent: ""
+    FileView {
+        id: handoverFile
+        path: root.dataDir + "/ledger/handover.json"
+        preload: false
+        printErrors: false
+        atomicWrites: true
+        blockWrites: true
+    }
+
+    function handOver() {
+        if (root.ledgerState === null || !root.ledgerOwner || root.lettingGo || root.historyReadOnly)
+            return;
+        // a tick still out never answered: its own input is what is left
+        handoverFile.setText(ledgerProc.running && root.ledgerSent !== "" ? root.ledgerSent : root.ledgerInput(true));
+    }
+
+    Component.onDestruction: root.handOver()
 
     // Screensaver/portal windows open no bucket.
     function shouldTrack(appId) {
@@ -357,10 +563,11 @@ Item {
     // history.json every 4.81 s, changed or not.
     property string persistedDays: ""
     function persist() {
-        if (!root.ready || root.backupPending || root.historyReadOnly)
+        if (!root.ready || root.backupPending || root.historyReadOnly || root.lettingGo)
             return;
-        var merged = Object.assign({}, root.days);
-        merged[root.todayKey] = root.today;
+        // M154: history = ledger. The ledger's records stand in for the
+        // tracker's days; the tracker's own today only until the ledger runs.
+        var merged = Model.withLedger(root.days, root.today, root.todayKey, root.ledgerRecords, root.ledgerState !== null);
         // TD20: days past keepDays go to archive/<year>.json with their apps, and
         // leave history.json only once the archive confirms them (onArchived).
         // A save starts the archiver only when days have rolled out.
@@ -413,7 +620,7 @@ Item {
     property string historyNotice: ""
 
     function scheduleSave() {
-        if (!root.ready || root.backupPending || root.historyReadOnly)
+        if (!root.ready || root.backupPending || root.historyReadOnly || root.lettingGo)
             return;
         // Start, never restart: continuous focus flapping must not defer
         // the write indefinitely past the crash window.
@@ -449,6 +656,16 @@ Item {
         if (clean.days !== historyAdapter.days || clean.months !== historyAdapter.months || clean.years !== historyAdapter.years)
             console.warn("worldpoint: history.json has malformed sections; ignoring them");
         var d = clean.days;
+        // M155: the days fresh_start.py set aside before this load go, and
+        // the ledger's first day is its own record; once, at the first load.
+        var fresh = Model.freshStart(d, historyAdapter.months, historyAdapter.years, root.ready ? null : root.freshMove);
+        if (fresh.changed) {
+            d = fresh.days;
+            if (fresh.months !== historyAdapter.months)
+                historyAdapter.months = fresh.months;
+            if (fresh.years !== historyAdapter.years)
+                historyAdapter.years = fresh.years;
+        }
         // TD20: nothing is pruned at load; the first save hands days past the
         // window to the archiver. `months` and `years` (legacy lumps and the
         // totals-only archive) stay in the adapter, written back as read.
@@ -459,8 +676,9 @@ Item {
             // TD42: Model.copyDay keeps the day's hours (a restart mid-hour loses none)
             root.today = prev && typeof prev === "object" ? Model.copyDay(prev) : Model.newDay();
             // M8: what the file already holds counts as handed over; only
-            // when it holds today, so a day it lacks is still written.
-            if (prev && typeof prev === "object") {
+            // when it holds today, so a day it lacks is still written, and
+            // not after the fresh start let days go (M155): those are saved.
+            if (prev && typeof prev === "object" && !fresh.changed) {
                 let held = Object.assign({}, d);
                 held[root.todayKey] = root.today;
                 root.persistedDays = JSON.stringify(held);
@@ -468,6 +686,8 @@ Item {
             root.ready = true;
             root.lastTick = Date.now();
             root.switchActive();
+            if (fresh.changed)
+                root.persist();
         } else {
             // Retry keeps the live bucket; refresh the mirror only.
             let nd = Object.assign({}, root.days);
@@ -493,9 +713,110 @@ Item {
         }
     }
 
+    // ---- Letting go (M173) ---------------------------------------------------
+    // Delete my history and Restore change the tracker's own files, so the
+    // tracker runs them itself: it stops writing, waits until no writer of
+    // its own is running, runs the one command with WORLDPOINT_TRACKER_QUIET=1
+    // (python/forget.py and backup.py refuse without it), then starts again
+    // from what is on disk, as at the shell's start. The days it held go:
+    // they are never written back over what the command left.
+    property bool lettingGo: false
+    property var letGoCommand: []
+    readonly property bool quiet: root.lettingGo && !ledgerProc.running && !archiveProc.running && !saveTimer.running && !saveRetryTimer.running && !backupProc.running && !freshProc.running && !ensureDirProc.running
+    signal letGoDone(string text)
+
+    function runLetGo(command) {
+        if (root.lettingGo)
+            return false;
+        root.lettingGo = true;
+        root.letGoCommand = command;
+        letGoWait.start();
+        return true;
+    }
+
+    function startAgain(text) {
+        root.ready = false;
+        root.todayKey = Model.dayKey(new Date());
+        root.today = Model.newDay();
+        root.days = {};
+        root.activeApp = "";
+        root.activeStart = 0;
+        root.rawApp = "";
+        root.resolveInFlight = false;
+        root.ledgerState = null;
+        root.ledgerOwner = false;
+        root.ledgerRecords = {};
+        root.frontSeen = null;
+        root.idleEdges = [];
+        root.openSeen = [];
+        root.steamSeen = [];
+        root.persistedDays = "";
+        root.freshMove = null;
+        root.backupAttempted = false;
+        // the file is let go before the adapter is emptied: nothing is
+        // written while the path is empty, and a reload sets every field
+        root.historyGate = false;
+        historyAdapter.schema = 0;
+        historyAdapter.days = {};
+        historyAdapter.months = {};
+        historyAdapter.years = {};
+        historyAdapter.ext = {};
+        root.lettingGo = false;
+        ensureDirProc.running = true;
+        root.letGoDone(text);
+    }
+
+    Timer {
+        id: letGoWait
+        interval: 250
+        repeat: true
+        onTriggered: {
+            if (!root.quiet)
+                return;
+            letGoWait.stop();
+            // the one run that may change the tracker's files: told so here
+            letGoProc.command = ["env", "WORLDPOINT_TRACKER_QUIET=1"].concat(root.letGoCommand);
+            letGoProc.running = true;
+        }
+    }
+
+    Process {
+        id: letGoProc
+        stdout: StdioCollector {
+            id: letGoOut
+            waitForEnd: true
+        }
+        onExited: root.startAgain(letGoOut.text)
+    }
+
+    // M155: history.json is read only once fresh_start.py has answered, so
+    // the tracker holds nothing of it while the old days move: one writer.
+    property bool historyGate: false
+    property var freshMove: null
+    property string freshNotice: ""
+    readonly property string freshPath: root.localPath("../python/fresh_start.py")
+    function onFreshStart(text) {
+        root.freshMove = Model.parseFreshStart(text);
+        root.freshNotice = root.freshMove.ok === true ? "" : (root.freshMove.notice || Model.FRESH_NOTICE);
+        if (root.freshNotice !== "")
+            console.warn("worldpoint: " + root.freshNotice);
+        root.historyGate = true;
+        historyFile.reload();
+    }
+
+    Process {
+        id: freshProc
+        command: ["timeout", "60", root.python, root.freshPath, "move"]
+        stdout: StdioCollector {
+            id: freshOut
+            waitForEnd: true
+        }
+        onExited: root.onFreshStart(freshOut.text)
+    }
+
     FileView {
         id: historyFile
-        path: root.historyPath
+        path: root.historyGate ? root.historyPath : ""
         printErrors: true
         atomicWrites: true
         onAdapterUpdated: {
@@ -555,14 +876,15 @@ Item {
     // Muted via the ini (BadSignalHandler/Parameters), see .qmllint.ini.
     // The history is private to the account: the folder is made under umask
     // 077 and set 0700 (its parent keeps the user's umask), and on every start
-    // history.json, archive/*.json and any *.corrupt-* are set 0600, so older
+    // history.json, archive/*.json, the ledger's hand-over (written by a
+    // FileView under the user's umask, M174) and any *.corrupt-* are set 0600, so older
     // installs (0755/0644 under umask 022) are fixed too. A save keeps that
     // mode: FileView's atomic write copies the old file's permissions
     // (measured on Quickshell 0.3.2; tests/test_private_files.py).
     Process {
         id: ensureDirProc
-        command: ["bash", "-c", "d=\"$HOME/.config/omarchy/worldpoint\"; mkdir -p \"${d%/*}\"; (umask 077; mkdir -p \"$d\"); chmod 700 \"$d\"; [[ -d \"$d/archive\" ]] && chmod 700 \"$d/archive\"; f=\"$d/history.json\"; [[ -f \"$f\" ]] || (umask 077; printf '{}\\n' > \"$f\"); find \"$d\" -maxdepth 2 -type f \\( -path \"$d/history.json\" -o -path \"$d/archive/*.json\" -o -name '*.corrupt-*' \\) -exec chmod 600 {} +; exit 0"]
-        onExited: historyFile.reload()
+        command: ["bash", "-c", "d=\"$HOME/.config/omarchy/worldpoint\"; mkdir -p \"${d%/*}\"; (umask 077; mkdir -p \"$d\"); chmod 700 \"$d\"; [[ -d \"$d/archive\" ]] && chmod 700 \"$d/archive\"; f=\"$d/history.json\"; [[ -f \"$f\" ]] || (umask 077; printf '{}\\n' > \"$f\"); find \"$d\" -maxdepth 2 -type f \\( -path \"$d/history.json\" -o -path \"$d/archive/*.json\" -o -path \"$d/ledger/handover.json\" -o -name '*.corrupt-*' \\) -exec chmod 600 {} +; exit 0"]
+        onExited: freshProc.running = true
     }
 
     // Polls for missed focus events; real switches are event-driven.
@@ -850,6 +1172,11 @@ Item {
         running: root.ready
         onTriggered: {
             var now = Date.now();
+            // M154: who played in this minute, kept until the ledger's tick
+            root.playingSince = Model.playingNow(root.playingSince, root.playersNow(), now);
+            root.playedSeen = Object.assign({}, root.playingSince, root.playedSeen);
+            root.openSeen = Model.openKeys(root.windowIds(), root.ignoredApps, root.openSeen);
+            root.steamSeen = Model.steamWindows(root.windowsNow(), root.ignoredApps, root.steamSeen);
             if (State.isSuspendGap(now, root.lastTick, root.suspendGapMs)) {
                 applyState(State.closeActiveBucket(root, root.activeApp, root.activeStart, now, root.todayKey, root.suspendGapMs, root.lastTick));
                 // Roll past midnight before reopening, or wake seconds land on yesterday.

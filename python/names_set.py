@@ -69,6 +69,9 @@ def stored_keys(history):
     for rec in (hist or {}).get("days", {}).values():
         for key, ms in rec["apps"].items():
             totals[key] = totals.get(key, 0) + ms
+        # a program the ledger saw run and never gave a minute (M154)
+        for key in clock.ledger_view.ran_keys(rec):
+            totals.setdefault(key, 0)
     return totals
 
 

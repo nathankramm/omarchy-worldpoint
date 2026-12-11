@@ -6,9 +6,8 @@
     backup.py save --planned [--json]  the same, into the folder the last
                                        plan named (backup-plan.json, M110):
                                        the one form a task's AI may run
-    backup.py restore FILE [--json]    built and held: it writes the
-                                       tracker's files, so it refuses until
-                                       the tracker can be told to let go
+    backup.py restore FILE [--json]    back again, run by the tracker once
+                                       it has let go of its days (M173)
 
 `save` puts what Worldpoint recorded and what the user set (the history and
 its archive, the names, the protected paths, the kept apps; the disk's
@@ -19,14 +18,18 @@ a file that is already there; one that could not be finished is taken away.
 
 `restore` takes nothing on trust: only regular files the archive's own list
 names, each with its checksum, each under one of Worldpoint's two folders;
-no link, no path that climbs out. It restores only onto a computer with no
-history of its own, and never while the tracker is running.
+no link, no path that climbs out. It runs only once the tracker has let go
+(WORLDPOINT_TRACKER_QUIET=1, set by the tracker itself, M173). What is there
+already is moved, never deleted: into before-restore-<time>/ in its own
+folder, where Delete my history finds it with the rest.
 """
 
+import datetime
 import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tarfile
 import tempfile
@@ -52,10 +55,20 @@ SKIP_PREFIXES = (
     "measure-run",
     "backup-plan",
     "names-plan",
+    # the ledger's owner, by process id: this computer's alone (M154)
+    "writer.json",
+    # what a stopped shell held for the next one, this boot's alone (M174)
+    "handover.json",
     ".",
 )
 SKIP_SUFFIXES = (".tmp", ".md")
 QUIET = "WORLDPOINT_TRACKER_QUIET"
+# what a restore finds already there goes here, in its own folder (M173)
+ASIDE = "before-restore"
+# the user's own settings: set aside only when the backup brings its own
+SETTINGS = ("names.json", "protect.json", "kept.json")
+# the Space engine's lock file: never moved
+LOCK = ".lock"
 # the plan's note of its folder: what `save --planned` writes into, so the
 # command a task's AI runs carries no folder of its own (M110)
 PLANNED = "backup-plan.json"
@@ -247,6 +260,39 @@ def save_planned(now, today):
     return code
 
 
+# a backup's own name, as free_name gives it
+BACKUP_NAME = re.compile(
+    r"worldpoint-backup-(\d{4}-\d{2}-\d{2})(?:-(\d{1,3}))?\.tar\.gz"
+)
+
+
+def backups():
+    """The backups the card offers to restore (M173): files in the default
+    folder named as `save` names them, newest first. A link is not one."""
+    folder = default_folder()
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    out = []
+    for name in names:
+        m = BACKUP_NAME.fullmatch(name)
+        path = os.path.join(folder, name)
+        if not m or os.path.islink(path) or not os.path.isfile(path):
+            continue
+        try:
+            day = datetime.date.fromisoformat(m.group(1))
+        except ValueError:
+            continue
+        out.append((day, int(m.group(2) or 1), path))
+    return sorted(out, reverse=True)
+
+
+def offered(path):
+    """Whether `path` is one of the backups the card offers."""
+    return any(p == path for _, _, p in backups())
+
+
 def plugin_version():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
@@ -306,40 +352,85 @@ def under_test_on_real_folders():
     return space.refuses_real_state() or os.path.realpath(clock.DATA_DIR) == os.path.realpath(real_time)  # fmt: skip
 
 
-def has_history():
-    """Whether this computer has a record of its own already."""
-    return any(files_of(f) for f in folders().values() if os.path.isdir(f))
+def to_set_aside(folder, bringing):
+    """The entries of `folder` a restore moves aside: everything recorded,
+    and a setting only when the backup brings that one. Earlier set-asides,
+    the lock and temp files stay where they are."""
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return []
+    return [n for n in names
+            if n != LOCK and not n.endswith(".tmp") and not n.startswith(ASIDE)
+            and (n not in SETTINGS or n in bringing)]  # fmt: skip
 
 
-def restore(path):
-    if os.environ.get(QUIET) != "1":
-        return say("held", "Restoring is not switched on yet: the tracker must first be able "
-                   "to let go of its history.", 3)  # fmt: skip
+def set_aside(folder, bringing, stamp):
+    """Move what is in `folder` into folder/before-restore-<stamp>/, inside
+    Worldpoint's own folder: moved, never deleted. "" when nothing was there,
+    else the folder's name."""
+    names = to_set_aside(folder, bringing)
+    if not names:
+        return ""
+    name = f"{ASIDE}-{stamp}"
+    for n in range(2, 1000):
+        if not os.path.lexists(os.path.join(folder, name)):
+            break
+        name = f"{ASIDE}-{stamp}-{n}"
+    target = os.path.join(folder, name)
+    os.mkdir(target, 0o700)
+    for entry in names:
+        os.rename(os.path.join(folder, entry), os.path.join(target, entry))
+    return name
+
+
+def write_part(folder, files):
+    """Each {rel: bytes} under `folder`, private, made whole then renamed."""
+    for rel, content in sorted(files.items()):
+        target = os.path.join(folder, rel)
+        os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".restore-", suffix=".tmp", dir=os.path.dirname(target))  # fmt: skip
+        with os.fdopen(fd, "wb") as f:
+            f.write(content)
+        os.replace(tmp, target)
+
+
+def restore_part(folder, files, stamp):
+    """One folder: what is there set aside, then the backup's files."""
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    bringing = {rel.split("/")[0] for rel in files}
+    aside = set_aside(folder, bringing, stamp)
+    write_part(folder, files)
+    return aside
+
+
+def restore(path, now):
     if under_test_on_real_folders():
         return say("refused", "A test never writes the real folders.", 3)
+    if os.environ.get(QUIET) != "1":
+        return say("held", "Restore from the card: Worldpoint's tracker has to let go of "
+                   "your history first.", 3)  # fmt: skip
     data, why = read_archive(path)
     if data is None:
         return say("refused", why, 2)
-    if has_history():
-        return say("refused", "This computer already has a Worldpoint history: a backup is "
-                   "restored only where there is none.", 2)  # fmt: skip
+    parts = {part: {} for part in PARTS}
+    for name, content in data.items():
+        part, _, rel = name.partition("/")
+        parts[part][rel] = content
+    stamp = units.local(now).strftime("%Y%m%d-%H%M%S")
     old = os.umask(0o077)
+    aside = []
     try:
-        for name, content in sorted(data.items()):
-            part, _, rel = name.partition("/")
-            target = os.path.join(folders()[part], rel)
-            os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(
-                prefix=".restore-", suffix=".tmp", dir=os.path.dirname(target)
-            )
-            with os.fdopen(fd, "wb") as f:
-                f.write(content)
-            os.replace(tmp, target)
+        aside.append(restore_part(folders()["time"], parts["time"], stamp))
+        with space.state_lock():
+            aside.append(restore_part(folders()["space"], parts["space"], stamp))
     except OSError:
-        return say("failed", "The backup could not be restored.", 1)
+        return say("failed", "The backup could not be restored. What was there is in "
+                   "before-restore folders beside it.", 1)  # fmt: skip
     finally:
         os.umask(old)
-    return say("restored", f"Restored {len(data)} files.", files=len(data))
+    moved = " What was there before is kept beside it." if any(aside) else ""
+    return say("restored", f"Restored {len(data)} files.{moved}", files=len(data))
 
 
 def main(argv=None):
@@ -347,18 +438,20 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     AS_JSON = "--json" in argv
     argv = [a for a in argv if a != "--json"]
-    if len(argv) != 2 or argv[0] not in ("save", "restore"):
+    if len(argv) != 2 or argv[0] not in ("save", "restore", "offered"):
         print(
             "usage: worldpoint backup FOLDER | --planned | restore FILE  [--json]",
             file=sys.stderr,
         )
         return 2
+    if argv[0] == "offered":
+        return 0 if offered(argv[1]) else 1
     now = space.parse_now(None)
     if argv == ["save", "--planned"]:
         return save_planned(now, units.local(now).date())
     if argv[0] == "save":
         return save(argv[1], units.local(now).date())
-    return restore(argv[1])
+    return restore(argv[1], now)
 
 
 if __name__ == "__main__":

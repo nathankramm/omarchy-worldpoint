@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""export_time.py: screen time as one spreadsheet, days by apps (M80).
+"""export_time.py: screen time as a spreadsheet, days by apps (M80), and the
+ledger's stretches as a second one (M154).
 
-    export_time.py     the CSV on stdout
+    export_time.py          the days' CSV on stdout
+    export_time.py --runs   the ledger's CSV on stdout: one row per stretch of
+                            minutes that went to one thing, oldest first
+    export_time.py --has-runs   exit 0 when the ledger has a day, else 1
 
 One row per recorded day, oldest first: the day, its total, then one column
 per app in minutes, largest app first. A day's total can be more than its
@@ -21,7 +25,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 # written under it (Disk Space D39)
 sys.dont_write_bytecode = True
 
+import minute_ledger as ledger
 import screen_time as clock
+
+# what a stretch went to, in the Ledger page's words (python/ledger_view.py)
+WHAT = {"by_you": "Active, by you", "playing": "Active, playing", "agent": "On its own, agents",
+        "busy": "On its own, busy", "idle": "Idle", "paused": "Paused",
+        "not_recorded": "Not recorded", "asleep": "Asleep or off"}  # fmt: skip
 
 
 def minutes(ms):
@@ -31,7 +41,7 @@ def minutes(ms):
 
 def plain(text):
     """A cell a spreadsheet will not run: a leading = + - or @ is quoted."""
-    return "'" + text if text[:1] in "=+-@\t\r" else text
+    return "'" + text if text and text[0] in "=+-@\t\r" else text
 
 
 def table(days, label):
@@ -52,7 +62,37 @@ def table(days, label):
     return header, rows
 
 
-def main(history=None, names=None, out=None):
+def runs_table(docs, label):
+    """(header, rows): each stored stretch, the day's open one included. A
+    stretch's names are the apps its minutes were credited to, with their
+    minutes, largest first."""
+    header = ["Day", "From", "To", "Minutes", "What", "Went to"]
+    rows = []
+    for day, doc in docs:
+        stretches = doc["runs"] + (
+            [doc["open"]] if isinstance(doc.get("open"), dict) else []
+        )
+        for run in sorted(stretches, key=lambda r: r["t0"]):
+            named = {}
+            for key, secs in (run.get("credit") or {}).items():
+                named[label(key)] = named.get(label(key), 0) + secs * 1000
+            went = "; ".join(f"{n} {minutes(ms)}" for n, ms in sorted(named.items(), key=lambda x: (-x[1], x[0])))  # fmt: skip
+            rows.append([day, ledger.clock_text(run["t0"]), ledger.clock_text(run["t1"]),
+                         minutes((run["t1"] - run["t0"]) * 1000),
+                         WHAT.get(run.get("label"), ""), plain(went)])  # fmt: skip
+    return header, rows
+
+
+def ledger_docs():
+    out = []
+    for day in ledger.day_files():
+        doc = ledger.load_day(day)
+        if doc is not None:
+            out.append((day, doc))
+    return out
+
+
+def main(history=None, names=None, out=None, runs=False):
     hist, state = clock.load_history(history or clock.DEFAULT_HISTORY)
     if hist is None or not hist["days"]:
         print(f"export: no screen time is recorded yet ({state})", file=sys.stderr)
@@ -60,7 +100,10 @@ def main(history=None, names=None, out=None):
     labels = clock.Names(
         *clock.load_names(names or clock.DEFAULT_NAMES), clock.stored_keys(hist)
     )
-    header, rows = table(hist["days"], labels.label)
+    if runs:
+        header, rows = runs_table(ledger_docs(), labels.label)
+    else:
+        header, rows = table(hist["days"], labels.label)
     writer = csv.writer(out or sys.stdout, lineterminator="\n")
     writer.writerow(header)
     writer.writerows(rows)
@@ -68,4 +111,6 @@ def main(history=None, names=None, out=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if sys.argv[1:] == ["--has-runs"]:
+        sys.exit(0 if ledger_docs() else 1)
+    sys.exit(main(runs=sys.argv[1:] == ["--runs"]))

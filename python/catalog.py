@@ -25,6 +25,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import backup
 import settings
 import unused_store
 
@@ -34,7 +35,7 @@ PATH = os.path.join(AGENTS, "catalog.json")
 RULES = "agents/RULES.md"
 SCHEMA = 1
 PAGE_SCHEMA = 1
-ROWS = 41
+ROWS = 46
 ROW_CHARS = 36  # what the page's widest row was proved at (docs/ask-layout)
 ROWS_PER_TAB = 14  # the most a tab holds without the card growing
 NAME_CHARS = 64  # the Agent Skills format's limits
@@ -46,8 +47,10 @@ PERIODS = ("day", "week", "month", "year")
 TOPICS = (
     *PERIODS, *("last-" + p for p in PERIODS), "disk", "apps", "unused",
     "hours", "warnings", "usage", "trend", "room", "fit", "cleanups", "held", "averages", "periods",
-    "feedback", "counting", "about", "health", "keys", "settings",
+    "feedback", "counting", "about", "health", "keys", "settings", "ledger", "ledger-hours", "busy",
 )  # fmt: skip
+# the figures that may name a period after them ("ledger week", M154)
+PERIOD_TOPICS = ("hours", "ledger", "busy")
 # the two figures too large to hand over whole, and the cuts of each a task
 # may name (python/task_cut.py; a test holds the two lists equal)
 CUTS = {
@@ -66,7 +69,7 @@ STARTS = ("figures", "report:unused")
 # how a row Worldpoint does itself starts, with no AI (M80): the row turns
 # into its question in place; it opens a page of the card (the settings, the
 # apps picker); or it opens the exact-sizes setup the Space half already has
-OWN_STARTS = ("confirm", "page:settings", "page:apps", "setup")
+OWN_STARTS = ("confirm", "page:settings", "page:apps", "page:restore", "setup")
 # what fits one row of the card beside the two answers (docs/renders/*/ask-*)
 QUESTION_CHARS = 43
 YES_CHARS = 13
@@ -101,6 +104,13 @@ PICKS = {
     },
 }
 ANOTHER = "Another app"
+# Restore my history (M173): the backups in the Backups folder, each a
+# question in place; the tracker lets go, then restores
+RESTORE_TITLE = "Restore my history from a backup"
+RESTORE_INTRO = "What is here now is kept beside it, never deleted."
+RESTORE_EMPTY = "No backup is in your Backups folder yet."
+RESTORE_QUESTION = "Set your history aside and restore this?"
+RESTORE_YES = "Restore"
 # The header says whose AI answers, not that every row is answered by it:
 # some rows Worldpoint does itself (M77).
 YOUR_AI = "Your AI: "
@@ -198,7 +208,7 @@ def figure_known(figure):
     if words[0] in CUTS:
         return len(words) == 2 and words[1] in CUTS[words[0]]
     return len(words) == 1 or (
-        words[0] == "hours" and len(words) == 2 and words[1] in PERIODS
+        words[0] in PERIOD_TOPICS and len(words) == 2 and words[1] in PERIODS
     )
 
 
@@ -442,7 +452,23 @@ def apps_page(unused, kept_keys=()):
             "empty_text": "" if rows else APPS_EMPTY}  # fmt: skip
 
 
-def page(doc, agent="", settings_page=None, unused=None, kept_keys=(), apps=None):
+def restore_page(found):
+    """The backups a user can restore (backup.backups(): (day, n, path),
+    newest first), each row its question in place."""
+    rows = []
+    for day, n, path in found[: ROWS_PER_TAB - 2]:
+        name = f"Backup of {day:%b} {day.day}, {day.year}" + (
+            f" ({n})" if n > 1 else ""
+        )
+        rows.append({"key": path, "name": name, "kept": False, "action": RESTORE_YES,
+                     "question": RESTORE_QUESTION, "yes": RESTORE_YES, "no": CANCEL,
+                     "verb": "restore"})  # fmt: skip
+    return {"title": RESTORE_TITLE, "intro": RESTORE_INTRO, "rows": rows,
+            "empty_text": "" if rows else RESTORE_EMPTY}  # fmt: skip
+
+
+def page(doc, agent="", settings_page=None, unused=None, kept_keys=(), apps=None,
+         found=()):  # fmt: skip
     """The Ask page: what qml/AskPage.qml paints, every string."""
     name = ai_name(agent)
     rows = [r for r in doc["rows"] if r["shown"]]
@@ -470,6 +496,7 @@ def page(doc, agent="", settings_page=None, unused=None, kept_keys=(), apps=None
             "settings": settings_page,
             "apps": apps_page(unused, kept_keys),
             "picks": picks_page(apps),
+            "restore": restore_page(list(found)),
         },
     }
 
@@ -520,7 +547,8 @@ def main(argv=None):
     if args.verb == "page":
         settings_page = settings.page(settings.schema(), settings.given(args.setting))
         kept = unused_store.read_kept() or []
-        out = page(doc, args.agent, settings_page, stored_unused(), kept, stored_apps())
+        out = page(doc, args.agent, settings_page, stored_unused(), kept, stored_apps(),
+                   backup.backups())  # fmt: skip
         print(json.dumps(out, ensure_ascii=False))
     elif args.verb == "own":
         # a row Worldpoint does itself: `worldpoint do` asks before it acts

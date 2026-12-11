@@ -15,6 +15,15 @@ description: >
 Worldpoint has every day of the year it recorded. It adds them up; you tell
 the year from its figures.
 
+Worldpoint's time is Active, by its one rule (rule 8 of the shared rules):
+
+> Each minute your laptop is awake goes to exactly one thing. If you used
+> the keyboard, mouse or touchpad in the last 5 minutes, it goes to the app
+> on screen. If not, to what was playing audio or video. Those two are
+> Active. If nothing was playing, to an agent that was working, or else to
+> the program keeping the laptop busy: the laptop on its own, kept in the
+> Ledger. Otherwise it is Idle.
+
 **The shared rules bind this task:** read `<plugin>/agents/RULES.md` first.
 `<plugin>` is the folder this file is in, three levels up. This task only reads.
 
@@ -54,8 +63,8 @@ period. Say it; never fill the gap.
    months.
 3. **Last year with no record has none.** Say so. Do not compare against
    nothing.
-4. **Tell it, do not judge it.** The time is the window in front with the
-   screen on, time away from the keyboard included. No praise, no warning.
+4. **Tell it, do not judge it.** The time is Active, by the rule above.
+   No praise, no warning.
 
 ## Answer
 

@@ -72,6 +72,9 @@ ROWS = {
     "periods": {"weeks": 12, "months": 12, "apps": 10},
     "cleanups": {"cleanups": 20, "commands": 10, "paths": 10, "what": 10},
     "unused": {"candidates": 40, "kept": 40, "waiting_tracked": 40},
+    "ledger": {"ran": 100, "agents": 60},
+    "busy": {"programs": 60},
+    "ledger-hours": {"stretches": 150},
 }
 UNUSED_KEPT = ("schema", "state", "note", "as_of", "min_tracked", "candidates",
                "waiting_tracked", "kept")  # fmt: skip

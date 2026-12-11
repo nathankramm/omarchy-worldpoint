@@ -21,20 +21,28 @@ your machine.
   <img src="screenshots/venn-light.svg" width="480" alt="Two circles, Time (screen time per app) and Space (disk space and cleanup), overlapping in Unused apps.">
 </picture>
 
-## Preview
+## 1.0
 
-**0.9.2 is a preview.** It is used every day on one Omarchy laptop, and now
-it needs more computers than one to find what that one cannot show. 1.0.0
-goes to the plugin marketplace once the preview has settled.
+**This is Worldpoint 1.0.** It shows four things, all in one card:
+
+- **Time**: your Active time per app, by day, week, month and year.
+- **The Ledger**: what every awake minute went to, you or the laptop on
+  its own.
+- **Space**: free space, what uses the disk, what is safe to clean and
+  when you will run low.
+- **Ask**: questions and jobs for your AI, each with Worldpoint's own
+  figures.
+
+Active is you and what is playing. An agent's work and a busy program's
+are the laptop on its own: they are on the Ledger page only. It was used
+every day on one Omarchy laptop before 1.0; other computers will show what
+that one could not, so the known limits are [listed plainly](#limitations).
 
 - **What works:** screen time per app, hour by hour; free space with its
   levels, forecast and notifications; exact sizes and safe cleanup on btrfs
   (after a one-time setup with your password); Unused apps; and the Ask
-  page's 39 rows, each a question or a job for your AI. A job that changes
+  page's 46 rows, each a question or a job for your AI. A job that changes
   something asks one question first and changes nothing before your yes.
-- **Held for later:** Restore my history and Delete my history are built and
-  not switched on yet. Back up my history works today, and its file will
-  restore once Restore is on.
 - **Found a bug?** Open an issue at
   [github.com/nathankramm/omarchy-worldpoint/issues](https://github.com/nathankramm/omarchy-worldpoint/issues):
   what you did, what you expected and what happened. In the card, **Ask ›
@@ -51,6 +59,28 @@ omarchy plugin add https://github.com/nathankramm/omarchy-worldpoint --enable
 plugins it replaces; it never writes their files, and their history can come
 over later (see [Bringing your history over](#bringing-your-history-over)).
 Exact sizes on btrfs are optional: the card offers them under Space.
+
+## Update
+
+```
+omarchy plugin update io.github.nathankramm.worldpoint --yes
+omarchy restart shell
+```
+
+Restart the shell after every update. Without it the bar shows the new
+card over the old recorder until the next login. A restart loses no
+minute: the recorder hands what it holds to the next one. Back up first
+if you like: **Ask › Worldpoint › Back up my history**.
+
+What an update keeps depends on where you come from:
+
+- **From 0.9.6 or newer:** your history, names and settings stay as they
+  are.
+- **From 0.9.5 or older** (0.9.4 was the last public release): Time starts
+  fresh, once. Time counted the old way is moved into `before-ledger/` in
+  Worldpoint's folder and is never shown again; the first day reads
+  "ledger from" and the time of the update. Your disk history, names and
+  settings stay.
 
 ## Uninstall
 
@@ -80,7 +110,7 @@ space are used, side by side.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/time-day-dark.png">
-  <img src="screenshots/time-day-light.png" width="300" alt="The card's Time page, Day: today's total and the daily average, the day hour by hour with a point at now and a dotted line for the hours to come, and the apps with their times, each over a bar of its share of the day.">
+  <img src="screenshots/time-day-light.png" width="300" alt="The card's Time page, Day: today's active time and the daily average, a link to the day's ledger, the day hour by hour with a point at now and a dotted line for the hours to come, and the apps with their times, each over a bar of its share of the day.">
 </picture>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/space-usage-dark.png">
@@ -109,12 +139,131 @@ space are used, side by side.
 
 ### Time
 
-Per-app screen time, recorded in the background into one local file. A
-focused terminal counts as the command running inside it (`claude`, not
-`foot`); Chromium web apps count by host; a Steam game by its title. It pauses
-while the screen is locked or the screensaver is up, and across suspend; time
-while the screen is on counts, so lock the screen when you walk away with
-Stay awake on. Every average is all your history.
+Per-app screen time, recorded in the background on your own computer. The
+big figure is **Active**: the minutes you were at the laptop, using it or
+watching and listening to something on it. What the laptop did on its own,
+an agent working or a program keeping it busy, is kept in the Ledger and
+never added to it. A focused terminal counts as the command running inside it
+(`claude`, not `foot`); Chromium web apps count by host; a Steam game by its
+title.
+
+#### What counts
+
+Each minute your laptop is awake goes to exactly one thing. If you used the
+keyboard, mouse or touchpad in the last 5 minutes, it goes to the app on
+screen. If not, to what was playing audio or video. Those two are Active.
+If nothing was playing, to an agent that was working, or else to the program
+keeping the laptop busy: the laptop on its own, kept in the Ledger.
+Otherwise it is Idle.
+
+The rule is the same for everyone, with two fixed numbers: the 5 minutes, and
+what "busy" means (a program using 20 seconds of processor time in a minute,
+a third of one core, or moving 400 MiB). The second was 64 MiB until 0.9.12
+and was raised after measuring real nights: a browser left open with nobody
+there moved up to 334 MiB in a minute. Days already recorded are counted
+again by the new number at the update. The same rule can still give
+different days on a heavier machine: more programs working in the
+background cross the line more often.
+
+Every awake minute goes into the **Ledger** (Ledger › on every Day, Week,
+Month and Year page), under one of these:
+
+| Line | What the minute went to |
+| --- | --- |
+| **Active**, by you | you used the keyboard, mouse or touchpad in the last 5 minutes; the app in front gets it |
+| **Active**, playing | nobody typing, but audio or video was playing (a film or music alike); the player gets it |
+| **On its own**, agents | nobody typing, nothing playing, and an AI agent was working (see below); the agent gets it |
+| **On its own**, busy | none of those, and a program was keeping the laptop busy; the program gets it, by where it came from (an app's window, an agent, a terminal, or System) |
+| **Idle** | the laptop was awake and nothing of the above happened |
+| **Paused** | you paused screen time (Ask › Pause my screen time); nothing else about the minute is kept |
+| **Not recorded** | the laptop was awake but Worldpoint was not running |
+| **Asleep or off** | suspended or shut down |
+
+Only Active is the card's: the big figure, the hour chart, the apps' rows,
+the averages, all-time, the bar's hover and an app's own page. Active, On
+its own, Idle, Paused and Not recorded add up to the time the laptop was
+awake. Under them the Ledger lists **every app** that was open or at work
+in the period, each with what it did and that thing's own time: **open**
+(it had a window open, on any workspace, shown or not), **used** (its time
+on the card), **worked**, **busy** and **played**. They add up to more than
+the lines above because things overlap. The minutes with no window in front read
+Desktop. An app's own page says the same for today, this week, this month
+or this year, whichever the Time card is on.
+
+Open windows are recorded from 0.9.7 on: a day before it has none, and the
+Ledger says from when they were recorded rather than make any up. A
+program with no window appears only when it did something (worked, played
+or kept the laptop busy). A Steam game is open whenever it has a window,
+named as it is in front (its title from Steam's own files) from 0.9.8 on.
+Worldpoint never sees what is inside an app, only that its window was open;
+asleep or off, nothing is open.
+
+Every list of times on the Time pages and the Ledger adds up to the total
+shown above it, to the minute.
+
+A locked screen or the screensaver is never "by you". A program that keeps
+the screen awake (Stay awake, a caffeine app, a video call) does not hide
+that nobody is typing: it only makes Idle larger.
+
+What the rule cannot see, and so reads Idle:
+
+- a long build or download you watch without touching anything, if it uses
+  less than the busy line;
+- one page read for more than 5 minutes without scrolling;
+- listening with a screen reader, or playing an instrument into the laptop;
+- an audio-only call that uses little processor time;
+- mpv without its MPRIS plugin (it does not say it is playing);
+- an agent's waiting at its prompt.
+
+When the shell is asked to stop and starts again (an update, a restart),
+nothing is lost: it hands what it holds to the next one. When the shell is
+killed or crashes, or the laptop loses power, the minutes Worldpoint had
+seen but not yet written read Not recorded: up to the last 20 minutes,
+since it writes what it has settled at least every 15 minutes and a minute
+settles 5 minutes after it ends. They are never guessed. A shutdown or a
+reboot ends the shell the same way: the minutes up to the last write read
+Not recorded, and only the time the laptop was down reads asleep or off.
+
+Days recorded before 0.9.8 counted an agent's and a busy program's minutes
+as Active too. Every minute kept its label, so the first start after the
+update counts those days again by this rule: their Active falls to the
+minutes that were you, and the Ledger still shows every minute.
+
+Time counts by this rule from the day Worldpoint is installed, or updated
+to 0.9.6. The time counted before that, the old way (a window in front with
+the screen on), is moved once into `before-ledger/` in Worldpoint's folder,
+with a note saying what it is. It is never shown or counted again, and
+Delete my history removes it with the rest. The first day is a part-day:
+its page says when the ledger began ("ledger from 3:29 PM"), and averages
+start the day after it.
+
+#### Agents Worldpoint can see
+
+An agent counts as working in a minute when a file in its own store changed
+(two changes under 5 minutes apart are one stretch; nothing after the last).
+Worldpoint reads only the files' modification times, never what is in them,
+in the same places Omarchy's own agents panel looks:
+
+| Agent | Where |
+| --- | --- |
+| Claude Code | `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects` |
+| Codex (the CLI, its IDE extension and the desktop app) | `$CODEX_HOME/sessions` and `archived_sessions`, else `~/.codex/…` |
+| OpenCode | its database and the database's `-wal` file: `$OPENCODE_DB`, else `~/.local/share/opencode/opencode.db` |
+| Pi | `$PI_CODING_AGENT_DIR/sessions` or `$PI_CODING_AGENT_SESSION_DIR`, else `~/.pi/agent/sessions` |
+| Oh My Pi | `~/.omp/agent/sessions` |
+| Gemini CLI | `~/.gemini/tmp` |
+| Kimchi | `$KIMCHI_CODING_AGENT_DIR/sessions`, else `~/.config/kimchi/harness/sessions` |
+| DeepSeek Harness | `$DSH_HOME/sessions`, else `~/.dsh/sessions` |
+| MiniMax Code | `$MINIMAX_DATA_DIR/v2/sessions`, else `~/.minimax/v2/sessions` |
+
+While an agent runs, Worldpoint reads that one variable from the agent's own
+environment, so a store moved in `.bashrc` is still found. Anything else that
+writes one of these stores counts as that agent (Claude desktop chats, if
+they are kept there, count as Claude Code). Every other agent (Copilot,
+Crush, Grok, Antigravity, Ori, Kimi Code, Hermes, Muse, Cursor CLI, Qwen
+Code, Aider) has no store to watch: its work counts as busy when it is busy,
+and its waiting reads Idle. An agent in a container or on another machine is
+not seen as an agent: its work on this laptop counts as busy, under System.
 
 Every row says what the app is, never a window's raw id: a web app takes
 its launcher's name (HEY, Zoom, Gmail), a browser extension's window the
@@ -123,6 +272,13 @@ it is a full-screen app with a name of its own (Claude Code, Neovim,
 Lazygit). Where nothing names a window, its id is cleaned into words
 ("Budget Now Login").
 
+One app is one row. Chrome, say, is kept under up to three names: its
+window, the background service its busy minutes come from and its player.
+Worldpoint joins them only where something certain says they are one app
+(its launcher, or the browser it is), so every page shows Chrome once.
+Two different apps that happen to share a name stay two rows; a program
+that is no app keeps its own row under its own name.
+
 Your own names come from `~/.config/omarchy/worldpoint/names.json` and win
 over all of that: rename, hide (into Other) or ignore (stop counting) an app
 by its stored key:
@@ -130,6 +286,9 @@ by its stored key:
 ```json
 { "rename": { "claude": "Claude Code" }, "hide": ["bash"], "ignore": ["steam_app_123456"] }
 ```
+
+A rename names the whole app, whichever of its keys you renamed, and puts
+the key on the row already shown under that name.
 
 ### Space
 
@@ -228,7 +387,7 @@ rows are also one click away where their data is:
 - **Remove apps I don't use** (also on Unused apps): one app at a time, each
   only after your yes to that app.
 
-The Screen time tab has seven more for your AI:
+The Screen time tab has eleven more for your AI:
 
 - **How long was I in each app?** Every app's time in any week or month,
   including the ones the card folds into Other; or one app you name.
@@ -237,11 +396,24 @@ The Screen time tab has seven more for your AI:
 - **How do two weeks compare?** Any two weeks, or two months, side by
   side: each one's total and its apps.
 - **When am I on my computer?** The busiest hours of the day and the
-  busiest days.
+  busiest days, by Active time.
 - **How was my year?** The year's total, largest apps, each month and the
   average per day.
-- **Why is my screen time so high?** What counts, what pauses the count,
-  and whether Stay Awake is on.
+- **Why is my screen time so high?** The rule, in its own words, and the
+  period's Ledger: what went to you, to players, to agents and to busy
+  programs, and that Idle is never counted.
+- **What was my laptop doing?** A day, a night or an hour: what each minute
+  went to ("From 1 AM to 6 AM, Claude Code worked 3h 22m; the rest was
+  idle").
+- **What ran at the same time?** Every app that was open or ran in a
+  period, with what it did and how long, and how much of it reached the
+  card. Also what you left open.
+- **What kept my laptop busy?** The busy programs with their processor time
+  and data, and any that kept it busy for over an hour while nobody was
+  there, marked "worth a look".
+- **How much did my agents work?** A day, week, month or year: each agent's
+  worked time and the busy time of the programs it started, while nobody
+  was using the laptop. None of it is in your Active time.
 - **Rename or hide an app.** One command, shown first, run after your yes;
   nothing recorded changes.
 
@@ -315,12 +487,16 @@ figure and the AI quotes them. A job changes nothing before your yes, and
 after a cleanup Worldpoint itself reads free space and records what was
 freed.
 
-Five more rows Worldpoint does itself, with no AI, so they work for
+Eight more rows Worldpoint does itself, with no AI, so they work for
 everyone. One that changes something turns into its question right in the
 row ("Save · Cancel"); nothing happens before your yes.
 
 - **Save my time as a spreadsheet**: one CSV file in Documents, a row a day
   and a column an app, in minutes. The card says where it saved it.
+- **Pause my screen time** (on the Worldpoint tab): asks once, then stops
+  recording until you ask again; asked again, it records again. Paused
+  minutes keep nothing but that they were paused, and the bar's card says
+  so while it lasts.
 - **Never suggest removing an app**: the apps Worldpoint would suggest
   removing, each with "Never suggest"; and the ones you kept, each with
   "Suggest again".
@@ -333,9 +509,18 @@ row ("Save · Cancel"); nothing happens before your yes.
   after your password. The same as Remove exact sizes in the right-click
   menu.
 
-Two rows are built and not switched on yet: **Delete my history** and
-**Restore my history from a backup**. Both change what the recorder keeps,
-so they wait.
+- **Restore my history from a backup**: the backups in your Backups
+  folder (where Back up my history puts them), newest first. Pick one and
+  say yes: what Worldpoint holds now is kept beside it in a
+  `before-restore-…` folder, never deleted, and the backup takes its place.
+- **Delete my history**: asks once, then moves everything Worldpoint
+  recorded to the Trash (the Ledger, the history, `before-ledger/`, the disk
+  samples, every saved report), and keeps your names, protected folders and
+  kept apps. Empty the Trash to remove it for good.
+
+Both change the files Worldpoint records into, so Worldpoint's own
+recorder runs them: it stops writing, does the one job, then starts again
+from what is there.
 
 More rows arrive as their jobs are built: a row shows only once it works.
 
@@ -443,9 +628,38 @@ adds no boot entry for a new snapshot. List the entries with
 
 ## Privacy
 
-Everything stays on your machine. The history lives in
-`~/.config/omarchy/worldpoint/` and the disk state in `~/.local/state/worldpoint/`,
-both readable by your account only; the report is written only when you ask.
+Everything stays on your machine. The history and the Ledger live in
+`~/.config/omarchy/worldpoint/` (`history.json`, `ledger/`, `archive/`, and
+`before-ledger/`: the time counted before 0.9.6, never read again) and
+the disk state in `~/.local/state/worldpoint/`, both readable by your account
+only; the report is written only when you ask. Delete my history moves the
+Ledger to the Trash with the rest.
+
+The Ledger holds, for each stretch of minutes: what it went to, the apps in
+front and for how long, the apps with a window open (by app, as many
+minutes as each was open), which players were playing, which agents worked,
+and the busiest programs by name with their processor time and bytes. It
+never holds window titles, what was playing, web addresses, file paths,
+command lines, what is in an agent's files, or a single key you pressed.
+While paused, it holds only that the minutes were paused.
+
+To record that, Worldpoint looks at, each minute:
+
+- the window in front and the screen lock, as before (the window's id, never
+  its title), and the app ids of all your windows;
+- whether the keyboard, mouse or touchpad was used in the last 5 minutes
+  (the compositor's idle signal: not which keys, not where);
+- which media players say they are playing, by the player's name;
+- each of your own processes in `/proc`: its name, its parent, its
+  processor time, the bytes it read and wrote, its systemd unit, and its
+  program's file name (from its command line: the program's, or for a
+  script, the script's file name, and nothing else); for a running agent,
+  the one variable that moves its store;
+- Hyprland's window list (each window's process and app id) and its
+  version;
+- the modification times of the agent stores listed under Time, and
+  nothing inside them;
+- the boot time and the system's clocks, to tell asleep from awake.
 Only Set up downloads anything (pacman). When you start a row of the Ask
 page, your AI reads the figures Worldpoint wrote for that row; Ask
 something else gives it the whole report, and Cleanup's Ask your AI the
@@ -456,8 +670,10 @@ is told never to follow text found in them.
 
 ## Bringing your history over
 
-If you ran Screen Time or Disk Space before, their history can come along.
-From the plugin's folder, where `omarchy plugin add` put it:
+If you ran Disk Space before, its history can come along, and Screen
+Time's names (your renames and hidden apps). Screen Time's hours do not:
+time counts by the rule from the day you install. From the plugin's folder,
+where `omarchy plugin add` put it:
 
 ```
 cd ~/.config/omarchy/plugins/io.github.nathankramm.worldpoint
@@ -469,24 +685,28 @@ Only what is older than Worldpoint's own first day comes over, nothing
 Worldpoint already has is changed, and the old plugins' files are only read.
 Running it twice adds nothing.
 
-Worldpoint's first day is a part-day: it counted only from the moment it was
-installed, while Screen Time counted the whole day. One more command takes
-that day from Screen Time's record, whole:
-
-```
-bin/worldpoint import --fill --dry-run
-bin/worldpoint import --fill --apply
-```
-
-The day then comes from one source, never the two added, and only when
-Screen Time's record holds everything Worldpoint counted. Worldpoint's own
-history file is not written; to undo it, put the `archive` folder back from
-the backup the command names.
-
 ## Limitations
 
 - Exact sizes switch off while another login user exists (see above).
 - Unused apps can only judge apps whose window screen time could see.
+- "By you" needs Hyprland 0.50 or newer, where the idle signal sees input
+  alone. On an older compositor the card says so, and a program keeping the
+  screen awake would read as use.
+- What counts as Active reads Idle in the cases listed under What counts.
+- Busy is seen mostly by the data a program moves, seldom by its processor
+  time. Worldpoint looks at the programs once a minute, and a short command
+  that starts and ends between two looks is never seen. So a build made of
+  many short commands can read Idle.
+- A chat in Claude's desktop app counts as Claude Code where it writes
+  Claude Code's store. Worldpoint reads only when a store changed, so it
+  cannot tell the two apart.
+- An agent with no store to watch (the list is under Agents Worldpoint can
+  see) is not seen as an agent. Its work counts as busy when it is busy.
+  Telling such an agent's work from its process alone was measured and
+  left off: it was wrong too often.
+- A day recorded by a build older than 1.0 can have one minute with no
+  label. It is in no total, and **Is Worldpoint working?** names the day
+  while it is among the last seven recorded.
 - English only.
 
 ## How this was built

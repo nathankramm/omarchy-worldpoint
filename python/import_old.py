@@ -1,42 +1,28 @@
 #!/usr/bin/env python3
-"""import_old.py: the one-time import of the two older plugins' history (M67).
+"""import_old.py: the one-time import from the two older plugins (M67).
 
     import_old.py --dry-run     what an import would add; writes nothing
     import_old.py --apply       back up, then add it
-    import_old.py --fill --dry-run | --apply
-                                Worldpoint's first day alone (M75): take the
-                                old Screen Time's whole record of that day in
-                                place of Worldpoint's own part of it
 
 Sources, opened read only and hashed before and after:
-  Screen Time   <config>/omarchy/screen-time/history.json and names.json
+  Screen Time   <config>/omarchy/screen-time/names.json
   Disk Space    <state>/<its folder>/: samples.jsonl, cleanups.jsonl,
                 expected.json, ledgers/
 
 Rules:
-- Only what is older than Worldpoint's own first day comes over: for Time the
-  first day in Worldpoint's history.json, for Space the local day of its
-  first sample. From that day on Worldpoint counted for itself.
-- Nothing Worldpoint already has is changed: a day, a sample time, a cleanup
-  line, a ledger file, a name it holds stays as it is, so a second run adds
+- Screen time is not imported (M155): Time counts by the rule from the
+  ledger's first day, for everyone, and nothing counted before it is shown.
+  Only the old names (renames, hidden and ignored apps) come over.
+- For Space only what is older than Worldpoint's own first sample's local
+  day comes over. From that day on Worldpoint counted for itself.
+- Nothing Worldpoint already has is changed: a sample time, a cleanup line,
+  a ledger file, a name it holds stays as it is, so a second run adds
   nothing.
-- history.json is the tracker's and is never written here (a second writer
-  corrupts it). The old days go to archive/<year>.json, the archiver's own
-  format, which the Time engine reads as ordinary days.
 - The Space files are written under the Space engine's own lock, each a temp
   file in the same folder and then a rename.
-- Before the first write every Worldpoint file that could change, and
-  history.json, is copied to import-backup-<time>/ beside it and the copy's
-  sha256 checked; a failed backup writes nothing.
-- The first day (--fill, M75). Worldpoint counted its first day only from
-  the moment it was installed; the old Screen Time counted the whole day. The
-  day is taken from one source, the old record, whole, never the two added:
-  both ran that evening, and a sum would count those minutes twice. It is
-  done only when the old record holds everything Worldpoint's does (its
-  total, each app, each hour), so no counted time is lost. The old record
-  goes into archive/<year>.json and the day into archive/preferred-days.json,
-  which tells the Time engine to read that day from the archive.
-  history.json is not written: Worldpoint's own part stays in it, unused.
+- Before the first write every Worldpoint file that could change is copied
+  to import-backup-<time>/ beside it and the copy's sha256 checked; a failed
+  backup writes nothing.
 - Not imported: the old plugins' state of the moment (alerts, the scan, the
   ledger, the helper's files, what was seen) and their saved reports.
 
@@ -68,10 +54,8 @@ import units
 
 TIME_SOURCE = ("omarchy", "screen-time")
 SPACE_SOURCE = "kanso-disk-space"
-TIME_FILES = ("history.json", "names.json")
+TIME_FILES = ("names.json",)
 NAME_LISTS = ("hide", "ignore")
-# the newest history format this import understands (Screen Time's, and ours)
-HISTORY_SCHEMA = 1
 LEFT_OUT = (
     (
         "alerts.json, scan.json, ledger.json, measure*.json, review.json, views.json:"
@@ -147,7 +131,7 @@ def sha256(data):
 
 
 def source_files():
-    """Every source file: the two Time files, and all of Disk Space's folder."""
+    """Every source file: the old names, and all of Disk Space's folder."""
     out = [os.path.join(time_source(), name) for name in TIME_FILES]
     for top, folders, files in os.walk(space_source()):
         folders.sort()
@@ -165,214 +149,6 @@ def hashes(paths):
             data = None
         out[path] = sha256(data) if data is not None else None
     return out
-
-
-# ---- Time: the days --------------------------------------------------------
-
-
-def day_keys(days):
-    return sorted(k for k in days if archive_days.is_day_key(k))
-
-
-def own_archive(directory):
-    """({day: record} of every year file, why not). An unreadable year file
-    stops the Time part: it is never moved aside or written over here."""
-    days = {}
-    try:
-        names = sorted(n for n in os.listdir(directory) if n[:4].isdigit())
-    except FileNotFoundError:
-        return days, None
-    for name in names:
-        if not name.endswith(".json") or len(name) != 9:
-            continue
-        doc, why = read_json(os.path.join(directory, name))
-        if why or doc.get("schema") != archive_days.SCHEMA:
-            return None, f"archive/{name} {why or 'is not a schema 1 archive'}"
-        if not isinstance(doc.get("days"), dict):
-            return None, f"archive/{name} has no days"
-        days.update(doc["days"])
-    return days, None
-
-
-def plan_days(source, own, archived):
-    """What the old history adds: its days before Worldpoint's first day that
-    Worldpoint's archive does not hold. `source` and `own` are the two
-    history documents."""
-    plan = {"add": {}, "first": None, "own": 0, "held": 0, "invalid": 0, "lumps": 0}
-    if source.get("schema", 0) not in range(HISTORY_SCHEMA + 1):
-        return dict(plan, why="the old history is from a newer Screen Time")
-    days = source.get("days") if isinstance(source.get("days"), dict) else {}
-    first = day_keys(own.get("days") if isinstance(own.get("days"), dict) else {})
-    if not first:
-        return dict(plan, why="Worldpoint has not counted a day yet")
-    plan["first"] = first[0]
-    plan["lumps"] = sum(
-        len(source[k]) for k in ("months", "years") if isinstance(source.get(k), dict)
-    )
-    for key in sorted(days):
-        day = archive_days.clean_day(days[key])
-        if not archive_days.is_day_key(key) or day is None:
-            plan["invalid"] += 1
-        elif key >= plan["first"]:
-            plan["own"] += 1
-        elif key in archived:
-            plan["held"] += 1
-        else:
-            plan["add"][key] = day
-    return plan
-
-
-def time_plan():
-    source, why = read_json(os.path.join(time_source(), "history.json"))
-    if why:
-        return {"add": {}, "why": f"the old history.json {why}"}
-    own, why = read_json(os.path.join(engine.config_dir(), "history.json"))
-    if why:
-        return {"add": {}, "why": f"Worldpoint's history.json {why}"}
-    archived, why = own_archive(os.path.join(engine.config_dir(), "archive"))
-    if why:
-        return {"add": {}, "why": f"Worldpoint's {why}"}
-    return plan_days(source, own, archived)
-
-
-def write_days(add):
-    """The planned days into archive/<year>.json, beside the days each year
-    file holds: a day already there stays as it is."""
-    directory = os.path.join(engine.config_dir(), "archive")
-    engine.private_dir(directory)
-    by_year = {}
-    for key, day in add.items():
-        by_year.setdefault(key[:4], {})[key] = day
-    for year in sorted(by_year):
-        path = os.path.join(directory, f"{year}.json")
-        doc, _ = read_json(path)
-        held = doc["days"] if doc else {}
-        archive_days.write_year(path, {**by_year[year], **held})
-
-
-# ---- Time: the first day (M75) ---------------------------------------------
-
-
-def covers(old, own):
-    """Whether the old record holds everything Worldpoint's own does: its
-    total, each app and each hour. Then taking it whole loses no time."""
-    if old["total"] < own["total"]:
-        return False
-    if any(old["apps"].get(key, 0) < ms for key, ms in own["apps"].items()):
-        return False
-    if "hours" not in own:
-        return True
-    return "hours" in old and all(a >= b for a, b in zip(old["hours"], own["hours"]))
-
-
-def plan_fill(source, own, archived, preferred, today):
-    """Worldpoint's first day from the old history, when that is safe: the
-    day, the old record and Worldpoint's own, or why not."""
-    plan = {"day": None, "record": None, "own": None, "done": False, "why": ""}
-    if source.get("schema", 0) not in range(HISTORY_SCHEMA + 1):
-        return dict(plan, why="the old history is from a newer Screen Time")
-    mine = own.get("days") if isinstance(own.get("days"), dict) else {}
-    first = day_keys(mine)
-    if not first:
-        return dict(plan, why="Worldpoint has not counted a day yet")
-    key = plan["day"] = first[0]
-    plan["own"] = archive_days.clean_day(mine[key])
-    days = source.get("days") if isinstance(source.get("days"), dict) else {}
-    old = archive_days.clean_day(days.get(key))
-    if key in preferred and key in archived:
-        return dict(plan, done=True, record=archive_days.clean_day(archived[key]))
-    if key >= today:
-        return dict(plan, why=f"{key} is not over yet")
-    if plan["own"] is None:
-        return dict(plan, why=f"Worldpoint's own record of {key} is not valid")
-    if old is None:
-        return dict(plan, why=f"the old Screen Time has no record of {key}")
-    if key in archived:
-        return dict(plan, why=f"Worldpoint's archive already holds {key}")
-    if not covers(old, plan["own"]):
-        return dict(plan, why=(
-            f"the old record of {key} does not hold everything Worldpoint counted"
-            " that day, so taking it would lose time"
-        ))  # fmt: skip
-    if old["total"] == plan["own"]["total"]:
-        return dict(plan, why=f"the two records of {key} are the same")
-    return dict(plan, record=old)
-
-
-def fill_plan():
-    source, why = read_json(os.path.join(time_source(), "history.json"))
-    if why:
-        return {"day": None, "record": None, "why": f"the old history.json {why}"}
-    own, why = read_json(os.path.join(engine.config_dir(), "history.json"))
-    if why:
-        return {"day": None, "record": None, "why": f"Worldpoint's history.json {why}"}
-    directory = os.path.join(engine.config_dir(), "archive")
-    archived, why = own_archive(directory)
-    if why:
-        return {"day": None, "record": None, "why": f"Worldpoint's {why}"}
-    listed = os.path.join(directory, archive_days.PREFERRED_FILE)
-    if os.path.lexists(listed) and read_json(listed)[1]:
-        # a list that cannot be read is never written over
-        return {"day": None, "record": None,
-                "why": f"Worldpoint's archive/{archive_days.PREFERRED_FILE} cannot be read"}  # fmt: skip
-    today = units.local(time.time()).strftime("%Y-%m-%d")
-    return plan_fill(
-        source, own, archived, archive_days.preferred_days(directory), today
-    )
-
-
-def apply_fill(plan, stamp):
-    """Back up, then the old record into the year file and the day onto the
-    preferred list, in that order: until the list names the day the engine
-    still reads history.json's, so a stop between the two changes nothing."""
-    directory = os.path.join(engine.config_dir(), "archive")
-    target = back_up(
-        engine.config_dir(), ["history.json", "names.json", *archive_names()], stamp
-    )
-    write_days({plan["day"]: plan["record"]})
-    listed = sorted({*archive_days.preferred_days(directory), plan["day"]})
-    write_file(
-        os.path.join(directory, archive_days.PREFERRED_FILE),
-        (json.dumps({"schema": 1, "days": listed}, indent=1) + "\n").encode(),
-    )
-    receipt(target, {
-        "schema": 1,
-        "day_filled": plan["day"],
-        "own_total_ms": plan["own"]["total"],
-        "filled_total_ms": plan["record"]["total"],
-    })  # fmt: skip
-    return [target]
-
-
-def fill_lines(plan, verb):
-    out = ["Time: Worldpoint's first day"]
-    if plan.get("why"):
-        return [*out, f"  Nothing: {plan['why']}."]
-    key, own, old = plan["day"], plan["own"], plan["record"]
-    if plan["done"]:
-        done = f"  Nothing to do: {key} is already read from the old record"
-        return [*out, f"{done} ({duration(old['total'])})."]
-    folder = short(os.path.join(engine.config_dir(), "archive"))
-    return [
-        *out,
-        (
-            f"  {key}, Worldpoint's own record: {duration(own['total'])},"
-            f" {len(own['apps'])} apps (counted from when it was installed)."
-        ),
-        (
-            f"  {key}, the old Screen Time's record: {duration(old['total'])},"
-            f" {len(old['apps'])} apps. It holds everything Worldpoint's does."
-        ),
-        (
-            f"  {verb} the old record whole, in place of Worldpoint's own: one source"
-            " for the day, never a sum."
-        ),
-        (
-            f"  Into {folder}/{key[:4]}.json and {archive_days.PREFERRED_FILE}."
-            " history.json is not written; Worldpoint's own record stays in it,"
-            " unused."
-        ),
-    ]
 
 
 # ---- Time: the names -------------------------------------------------------
@@ -648,18 +424,6 @@ def back_up(folder, names, stamp):
     return target
 
 
-def archive_names():
-    directory = os.path.join(engine.config_dir(), "archive")
-    try:
-        return sorted(
-            os.path.join("archive", n)
-            for n in os.listdir(directory)
-            if n.endswith(".json")
-        )
-    except OSError:
-        return []
-
-
 def receipt(target, doc):
     write_file(
         os.path.join(target, "receipt.json"),
@@ -671,28 +435,22 @@ def apply(plans, stamp):
     """Back up everything that could change, then write. The backup folders,
     for the report. The engine's lock is held from the Space backup to the
     last Space write, so no tick lands between them."""
-    days, names, space = plans
-    time_part = bool(days["add"]) or names_changes(names) > 0
+    names, space = plans
+    time_part = names_changes(names) > 0
     out = []
     with engine.state_lock() if space_changes(space) else contextlib.nullcontext():
         if time_part:
-            out.append(back_up(
-                engine.config_dir(), ["history.json", "names.json", *archive_names()],
-                stamp,
-            ))  # fmt: skip
+            out.append(back_up(engine.config_dir(), ["names.json"], stamp))
         if space_changes(space):
             out.append(back_up(
                 engine.state_dir(), ["samples.jsonl", "cleanups.jsonl", "expected.json"],
                 stamp,
             ))  # fmt: skip
-        if days["add"]:
-            write_days(days["add"])
         if names_changes(names):
             write_names(names)
         if time_part:
             receipt(out[0], {
                 "schema": 1,
-                "days_added": sorted(days["add"]),
                 "names_added": {k: names[k] for k in ("rename", *NAME_LISTS)},
             })  # fmt: skip
         if space_changes(space):
@@ -710,11 +468,6 @@ def apply(plans, stamp):
 # ---- the report ------------------------------------------------------------
 
 
-def duration(ms):
-    minutes = ms // 60000
-    return f"{minutes // 60} h {minutes % 60:02d} min"
-
-
 def clock(t):
     return units.local(t).strftime("%Y-%m-%d %H:%M")
 
@@ -722,40 +475,6 @@ def clock(t):
 def fenced(text):
     """A name as data: quoted, every unseen character as its code point."""
     return json.dumps(text, ensure_ascii=True)
-
-
-def time_lines(plan, verb):
-    out = ["Time: the days Screen Time counted"]
-    if plan.get("why"):
-        return [*out, f"  Nothing: {plan['why']}."]
-    add = plan["add"]
-    out.append(f"  Worldpoint's first day: {plan['first']}")
-    if add:
-        keys = sorted(add)
-        total = sum(day["total"] for day in add.values())
-        out.append(
-            f"  {verb} {len(add)} days, {keys[0]} to {keys[-1]}: {duration(total)}"
-        )
-        out += [
-            f"    {key}  {duration(add[key]['total']):>12}  {len(add[key]['apps'])} apps"
-            for key in keys
-        ]
-        out.append(
-            f"  Into {short(os.path.join(engine.config_dir(), 'archive'))}/<year>.json."
-            " history.json is not written."
-        )
-    else:
-        out.append("  Nothing to add.")
-    out.append(
-        f"  Left alone: {plan['own']} days from {plan['first']} on (Worldpoint counted"
-        f" them itself), {plan['held']} Worldpoint already has, {plan['invalid']} not"
-        " valid."
-    )
-    if plan["lumps"]:
-        out.append(
-            f"  Not imported: {plan['lumps']} month or year totals without days."
-        )
-    return out
 
 
 def names_lines(plan, verb):
@@ -825,36 +544,30 @@ def main(argv=None):
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--apply", action="store_true")
-    ap.add_argument("--fill", action="store_true",
-                    help="Worldpoint's first day alone, from the old Screen Time")  # fmt: skip
     args = ap.parse_args(argv)
     if args.apply and refuses_real():
         print("import: refused: a test never writes the real folders", file=sys.stderr)
         return 3
     paths = source_files()
     before = hashes(paths)
-    fill = fill_plan() if args.fill else None
-    plans = None if args.fill else (time_plan(), names_plan(), space_plan())
-    verb, backups, failed = "Would take" if args.fill else "Would add", [], ""
+    plans = (names_plan(), space_plan())
+    verb, backups, failed = "Would add", [], ""
     if args.apply:
-        verb = "Took" if args.fill else "Added"
+        verb = "Added"
         stamp = units.local(time.time()).strftime("%Y%m%d-%H%M%S")
         try:
-            if plans:
-                backups = apply(plans, stamp)
-            elif fill.get("record") and not fill.get("done"):
-                backups = apply_fill(fill, stamp)
+            backups = apply(plans, stamp)
         except OSError as e:
             failed = f"Stopped: {e}. What was written before this is listed above."
     after = hashes(paths)
     head = "applied" if args.apply else "dry run, nothing was written"
     lines = [f"Worldpoint import: {head}.", ""]
-    if plans:
-        lines += [*time_lines(plans[0], verb), ""]
-        lines += [*names_lines(plans[1], verb), ""]
-        lines += [*space_lines(plans[2], verb), ""]
-    else:
-        lines += [*fill_lines(fill, verb), ""]
+    lines += [
+        "Time: screen time is not imported; it counts from the ledger's first day.",
+        "",
+    ]
+    lines += [*names_lines(plans[0], verb), ""]
+    lines += [*space_lines(plans[1], verb), ""]
     lines += source_lines(before, after)
     if backups:
         lines += ["", "Backups, made before the first write:"]

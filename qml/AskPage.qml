@@ -22,7 +22,7 @@ Item {
     property var doc: null
     // the current tab's id; the owner holds it
     property string tab: ""
-    // the page open over the rows: "" | "settings" | "apps" | "pick:<row>";
+    // the page open over the rows: "" | "settings" | "apps" | "restore" | "pick:<row>";
     // the owner holds it
     property string view: ""
     // one line while there is no page
@@ -53,6 +53,9 @@ Item {
     readonly property var shownRows: ask.current ? ask.current.rows.filter(r => r.shown_by !== "exactness" || r.id === ask.exactRow) : []
     readonly property var settings: ask.pages && ask.pages.settings ? ask.pages.settings : null
     readonly property var apps: ask.pages && ask.pages.apps ? ask.pages.apps : null
+    // a list whose rows are each a question in place: the apps a user keeps,
+    // or the backups to restore (M173), one shape
+    readonly property var listPage: ask.view === "apps" ? ask.apps : (ask.view === "restore" && ask.pages && ask.pages.restore ? ask.pages.restore : null)
     // the row whose app is being picked, and its list
     readonly property string picking: ask.view.startsWith("pick:") ? ask.view.slice(5) : ""
     readonly property var pick: ask.picking !== "" && ask.pages && ask.pages.picks ? (ask.pages.picks[ask.picking] || null) : null
@@ -391,20 +394,20 @@ Item {
     }
 
     // ---- the apps a user keeps (Unused apps' stored result): each row is
-    //      its question, a kept app's the undo
+    //      its question, a kept app's the undo; and the backups to restore
     Column {
         id: appsView
-        visible: ask.live && ask.view === "apps" && ask.apps !== null
+        visible: ask.live && ask.listPage !== null
         width: parent.width
 
         PageHead {
-            title: ask.apps ? ask.apps.title : ""
+            title: ask.listPage ? ask.listPage.title : ""
         }
         CardCaption {
             cardStyle: ask.cardStyle
             width: parent.width
             bottomPadding: Style.space(6)
-            text: ask.apps ? ask.apps.intro : ""
+            text: ask.listPage ? ask.listPage.intro : ""
             elide: Text.ElideRight
         }
         CardText {
@@ -412,12 +415,12 @@ Item {
             visible: text !== ""
             width: parent.width
             color: ask.cardStyle.muted
-            text: ask.apps ? ask.apps.empty_text : ""
+            text: ask.listPage ? ask.listPage.empty_text : ""
             elide: Text.ElideRight
         }
 
         Repeater {
-            model: ask.apps ? ask.apps.rows : []
+            model: ask.listPage ? ask.listPage.rows : []
 
             AskRow {
                 id: app

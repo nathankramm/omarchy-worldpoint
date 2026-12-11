@@ -21,13 +21,18 @@ Item {
     // is a link into it only then (run 7f, 24C)
     property bool disktree: false
     signal openRequested(var argv)
+    // the Time half's period (M163): the time part for it, and a choice
+    // here is the half's; a page stored before 0.9.7 has only this week's
+    property string period: ""
+    signal periodChosen(string page)
+    readonly property bool hasPeriods: page.doc !== null && page.doc.times !== undefined && page.doc.times[page.period] !== undefined
 
-    readonly property var parts: page.doc ? [page.doc.time, page.doc.space] : []
+    readonly property var parts: page.doc ? [page.hasPeriods ? page.doc.times[page.period] : page.doc.time, page.doc.space] : []
     readonly property var actions: page.doc && page.doc.actions ? page.doc.actions : []
     readonly property int rowHeight: Math.ceil(bodyMetrics.height) + Style.space(6)
 
     width: parent ? parent.width : page.cardStyle.cardWidth
-    implicitHeight: column.implicitHeight
+    implicitHeight: column.implicitHeight + (page.hasPeriods ? periodFoot.implicitHeight : 0)
 
     FontMetrics {
         id: bodyMetrics
@@ -157,5 +162,14 @@ Item {
                 }
             }
         }
+    }
+
+    PeriodFoot {
+        id: periodFoot
+        visible: page.hasPeriods
+        y: page.height - implicitHeight
+        cardStyle: page.cardStyle
+        current: page.period
+        onChosen: choice => page.periodChosen(choice)
     }
 }

@@ -446,6 +446,12 @@ def caches_card(folders, home, pages, grew=None):
 TIME = "Time"
 SPACE = "Space"
 THIS_WEEK = "This week"
+RAN = "Ran in all this week"  # M154: its full time, overlaps kept
+# M163: the App page's period row, one period for the whole Time half; each
+# the current one (the page is worked out in the background)
+PERIOD_WORDS = {"today": "today", "week": "this week", "month": "this month",
+                "year": "this year"}  # fmt: skip
+PERIODS = ("today", "week", "month", "year")
 WINDOW = "Last 90 days"
 LAST = "Last opened"
 SIZE = "Installed size"
@@ -476,11 +482,39 @@ def time_part(t):
         "title": TIME,
         "rows": [
             {"label": THIS_WEEK, "value": t["week_text"]},
+            {
+                "label": RAN,
+                "value": t.get("ran_week_text", UNKNOWN),
+                "sub": t.get("ran_how_text", ""),
+            },
             {"label": WINDOW, "value": t["window_text"]},
             {"label": LAST, "value": t["last_text"]},
         ],
         "note": "" if known else TIME_UNKNOWN,
     }
+
+
+def times_part(t):
+    """{period: the time part for it} (M163): the app's time in the period,
+    its full time with what it did (its tags, M162), the last 90 days and
+    when last opened. None of it is known while the app's time is not."""
+    known = t.get("time") == "known"
+    out = {}
+    for kind in PERIODS:
+        p = (t.get("periods") or {}).get(kind) if known else None
+        words = PERIOD_WORDS[kind]
+        out[kind] = {
+            "title": TIME,
+            "rows": [
+                {"label": words[0].upper() + words[1:], "value": p["used_text"] if p else UNKNOWN},
+                {"label": "Ran in all " + words, "value": p["ran_text"] if p else UNKNOWN,
+                 "sub": p["tags_text"] if p else ""},
+                {"label": WINDOW, "value": t["window_text"]},
+                {"label": LAST, "value": t["last_text"]},
+            ],
+            "note": "" if known else TIME_UNKNOWN,
+        }  # fmt: skip
+    return out
 
 
 def size_row(app, sizes):
@@ -556,7 +590,7 @@ def actions(pid, app, folders, offered):
 
 
 def page(pid, title, time, app, folders, sizes, offered, settings=None):
-    return {"id": pid, "title": title, "time": time_part(time),
+    return {"id": pid, "title": title, "time": time_part(time), "times": times_part(time),
             "space": space_part(app, folders, sizes, settings),
             "actions": actions(pid, app, folders, offered)}  # fmt: skip
 

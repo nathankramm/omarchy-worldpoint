@@ -60,6 +60,11 @@ Item {
     readonly property var appLinks: card.apps && card.apps.links ? card.apps.links : null
     readonly property var appDoc: card.appPage !== "" && card.apps && card.apps.pages ? (card.apps.pages[card.appPage] || null) : null
     signal appActionRequested(string verb, string arg)
+    // the Ledger page (M154): the Time tab it was opened from ("" = none);
+    // it shows that tab's period, and follows it as ‹ › page
+    property string ledgerTab: ""
+    readonly property var ledgerView: card.ledgerTab !== "" ? timeHalf.pageView(card.ledgerTab) : null
+    readonly property bool ledgerOpen: card.ledgerView !== null && card.appDoc === null
     // The task the card offers where the user is (M63): its name by the
     // model's rule, its words here. A click hands it to the owner, which
     // starts the agent on that task's skill.
@@ -131,8 +136,9 @@ Item {
     // Turn to a half. Space always lands on a page that paints (M49): the page
     // the user was on when it still can show, else the engine's entry page.
     function show(half, page) {
-        // turning to a half leaves an app's page
+        // turning to a half leaves an app's page and the Ledger page
         card.appPage = "";
+        card.ledgerTab = "";
         if (half === "ask" && card.half !== "ask") {
             // Ask opens on the tab for the view the user was in, on its rows
             card.askFrom = card.half;
@@ -187,12 +193,13 @@ Item {
 
         TimeCard {
             id: timeHalf
-            visible: card.half === "time" && card.appDoc === null
+            visible: card.half === "time" && card.appDoc === null && !card.ledgerOpen
             width: parent.width
             // the body's height, so the page's tabs are pinned at its foot
             height: card.bodyHeight
             appLinks: card.appLinks ? card.appLinks.names : null
             onAppRequested: pageId => card.openApp(pageId)
+            onLedgerRequested: page => card.ledgerTab = page
             doc: card.timeDoc
             page: "today"
             fallbackText: card.timeDoc ? "" : card.timeFallback
@@ -257,11 +264,40 @@ Item {
             onOwnRequested: (what, argument, second) => card.askOwnRequested(what, argument, second)
         }
 
+        LedgerPage {
+            id: ledgerHalf
+            visible: card.half === "time" && card.ledgerOpen
+            width: parent.width
+            // the body's height, so the period row is pinned at its foot
+            height: card.bodyHeight
+            cardStyle: card.cardStyle
+            // one period for the whole Time half (M163): choosing one here
+            // turns the half to it too, so Back lands on the period last shown
+            period: card.ledgerTab
+            onPeriodChosen: choice => {
+                timeHalf.page = choice;
+                card.ledgerTab = choice;
+            }
+            view: card.ledgerView
+            dateText: !card.ledgerView ? "" : card.ledgerTab === "today" ? card.ledgerView.pill : card.ledgerTab === "year" ? card.ledgerView.key : card.ledgerView.range_text
+            onBackRequested: card.ledgerTab = ""
+            onNeighbourRequested: key => card.pageRequested(card.ledgerTab, key)
+        }
+
         AppPage {
             id: appHalf
             visible: card.appDoc !== null
             width: parent.width
+            height: card.bodyHeight
             cardStyle: card.cardStyle
+            // the Time half's period (M163); this week's, as a page stored
+            // before 0.9.7 shows, while the half is on none of the four
+            period: ["today", "week", "month", "year"].indexOf(timeHalf.page) >= 0 ? timeHalf.page : "week"
+            onPeriodChosen: choice => {
+                timeHalf.page = choice;
+                if (card.ledgerTab !== "")
+                    card.ledgerTab = choice;
+            }
             doc: card.appDoc
             disktree: card.spaceDoc !== null && card.spaceDoc.disktree === true
             // a folder of the app's, in Disktree: the Space half's own action

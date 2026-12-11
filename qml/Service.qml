@@ -14,7 +14,7 @@ Item {
     // keepLoaded keeps an old Service running across an update until the shell
     // restarts; bump both together whenever this file, TimeService.qml,
     // SpaceService.qml, Model.js, State.js or SpaceModel.js change.
-    readonly property int serviceVersion: 9
+    readonly property int serviceVersion: 16
     // The halves, for the bar widget.
     readonly property alias time: timeService
     readonly property alias space: spaceService

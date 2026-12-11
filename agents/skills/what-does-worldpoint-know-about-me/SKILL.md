@@ -31,7 +31,9 @@ a file, what this prints:
 
 `about` has `records`, one for each part: `what` it is, a `detail` of what
 is recorded and what is not, `where` it is kept and, where it has a folder
-of its own, how much that takes as `size_text`. `space_taken_text` is what
+of its own, how much that takes as `size_text`. The Ledger's part also
+has `never`, what it never holds, and `looks_at`, what Worldpoint looks at
+each minute to record it. `space_taken_text` is what
 all of Worldpoint's own data takes. `yours_to_edit` lists
 the files that are the user's own to change. `leaves_this_computer` says
 what is sent anywhere; `private` says who can read the files; `to_delete`
@@ -55,6 +57,7 @@ says how the user can delete what was recorded.
 
 ## Answer
 
-What is recorded, part by part, each with what is not. Then where it is
+What is recorded, part by part, each with what is not; for the Ledger,
+what it never holds and what Worldpoint looks at to record it. Then where it is
 kept, how much space it takes and who can read it. Then what leaves the computer. Then how to
 delete it.

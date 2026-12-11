@@ -70,6 +70,12 @@ FIXED_SPELLINGS = {
     "linkedin": "LinkedIn",
     "whatsapp": "WhatsApp",
 }
+# Omarchy's own windows whose launcher does not say what they are (M175).
+# The window `omarchy-agent` opens for the default coding agent is "Agent"
+# in its launcher and on its key; the launcher's own Comment says what it
+# starts: "a coding agent in a terminal". A built-in, so the row reads the
+# same with the launcher and without it; a rename still wins.
+OMARCHY_WINDOWS = {"org.omarchy.agent": "Coding agent"}
 # a second-level label that is part of the suffix under a country's domain
 SUFFIX_LABELS = frozenset(["co", "com", "org", "net", "ac", "gov", "edu"])
 # a reverse-DNS id's last part that says nothing about which app it is
@@ -217,38 +223,54 @@ def handler_hosts(command, dirs):
     return frozenset(hosts)
 
 
-def launched_name(key, index):
-    """The Name of the one launcher that starts this window without naming
-    it as its class: its Exec gives the window this id (--app-id=), or it is
-    Omarchy's terminal window for this command (org.omarchy.<command>), or
-    its Exec runs this command and nothing else. Index entries are the
+def one_hit(hits):
+    """(the one Name, every file id) of launcher entries, else (None, ()):
+    two different names are no match (M149). Index entries are the
     engine's: (file id, Name, class, hosts, exec facts)."""
+    name = one_name({e[1] for e in hits})
+    return (name, tuple(sorted({e[0] for e in hits}))) if name else (None, ())
+
+
+def launched_hit(key, index):
+    """(Name, file ids) of the one launcher that starts this window without
+    naming it as its class: its Exec gives the window this id (--app-id=),
+    or it is Omarchy's terminal window for this command
+    (org.omarchy.<command>), or its Exec runs this command and nothing
+    else."""
     k = key.lower()
-    by_flag = {e[1] for e in index if k in e[4][2]}
+    by_flag = [e for e in index if k in e[4][2]]
     if by_flag:
-        return one_name(by_flag)
-    tui = {e[1] for e in index if (e[2] or "").lower() == OMARCHY_TUI + k}
+        return one_hit(by_flag)
+    tui = [e for e in index if (e[2] or "").lower() == OMARCHY_TUI + k]
     if tui:
-        return one_name(tui)
-    return one_name({e[1] for e in index if e[4][1] and e[4][0].lower() == k})
+        return one_hit(tui)
+    return one_hit([e for e in index if e[4][1] and e[4][0].lower() == k])
 
 
-def family_name(key, index):
-    """For a reverse-DNS id, the Name of the launcher whose own id it
-    extends: com.example.app.picker is com.example.app's window. The
+def launched_name(key, index):
+    return launched_hit(key, index)[0]
+
+
+def family_hit(key, index):
+    """For a reverse-DNS id, (Name, file ids) of the launcher whose own id
+    it extends: com.example.app.picker is com.example.app's window. The
     launcher's id needs three parts, so org.gnome never claims a family."""
     k = key.lower()
-    best, names = 0, set()
+    best, hits = 0, []
     for e in index:
         for own in (e[0], e[2] or ""):
             own = own.lower()
             if own.count(".") < 2 or not k.startswith(own + "."):
                 continue
             if len(own) > best:
-                best, names = len(own), set()
+                best, hits = len(own), []
             if len(own) == best:
-                names.add(e[1])
-    return one_name(names)
+                hits.append(e)
+    return one_hit(hits)
+
+
+def family_name(key, index):
+    return family_hit(key, index)[0]
 
 
 # ---- browser extensions ----------------------------------------------------------

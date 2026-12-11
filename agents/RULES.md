@@ -44,3 +44,13 @@ only what is its own; where the two differ, the stricter one holds.
 7. **Plain words.** Answer as you would to someone who does not program:
    short sentences, the figure first, no file formats or internal names
    unless the user asks.
+8. **Worldpoint's time is one rule.** Its time is Active, counted the same
+   way for everyone. A task that says how the time is counted says it in
+   these words, and never another way:
+
+   > Each minute your laptop is awake goes to exactly one thing. If you
+   > used the keyboard, mouse or touchpad in the last 5 minutes, it goes
+   > to the app on screen. If not, to what was playing audio or video.
+   > Those two are Active. If nothing was playing, to an agent that was
+   > working, or else to the program keeping the laptop busy: the laptop
+   > on its own, kept in the Ledger. Otherwise it is Idle.

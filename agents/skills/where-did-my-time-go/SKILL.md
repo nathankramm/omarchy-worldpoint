@@ -14,8 +14,16 @@ description: >
 
 # Explaining where the time went
 
-Worldpoint counts the time each app's window was in front while the screen
-was on. It computes every figure; you explain them.
+Worldpoint's time is Active, by its one rule (rule 8 of the shared rules):
+
+> Each minute your laptop is awake goes to exactly one thing. If you used
+> the keyboard, mouse or touchpad in the last 5 minutes, it goes to the app
+> on screen. If not, to what was playing audio or video. Those two are
+> Active. If nothing was playing, to an agent that was working, or else to
+> the program keeping the laptop busy: the laptop on its own, kept in the
+> Ledger. Otherwise it is Idle.
+
+It computes every figure; you explain them.
 
 **The shared rules bind this task:** read `<plugin>/agents/RULES.md` first.
 `<plugin>` is the folder this file is in, three levels up
@@ -65,10 +73,11 @@ period. Say it; never fill the gap.
 1. **Every time you state is a `text`** (or `total_text`) from the figures,
    word for word. To compare two periods, put the two figures side by side;
    do not subtract them.
-2. **Say what the numbers cannot.** The time is the window in front, with
-   the screen on: it includes time the user was away from the keyboard, and
-   work an AI did on its own in that window. A terminal's time is filed under
-   the program running in it. Do not guess what the user was doing.
+2. **Say what the numbers cannot.** The time is Active, by the rule above:
+   an agent working or a program keeping the laptop busy is not in it, and
+   is kept in the Ledger ("What was my laptop doing?" says it). A
+   terminal's time is filed under the program running in it.
+   Do not guess what the user was doing.
 3. **A period with no record has none.** Say so; do not fill it from the
    days around it.
 4. Do not offer limits, blocking or reminders: Worldpoint has none.

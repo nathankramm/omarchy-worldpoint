@@ -28,12 +28,12 @@ Day keys are LOCAL calendar days (YYYY-MM-DD), the same as Model.dayKey in the
 tracker. Day arithmetic is done on dates, never on timestamps, so a 23- or
 25-hour DST day cannot shift a key.
 
-CARD CONTRACT (schema 11; how it got here: AGENTS.md, "Card schema history").
+CARD CONTRACT (schema 13; how it got here: AGENTS.md, "Card schema history").
 The card prints exactly one JSON object and exits 0, whatever happens. QML
 paints the strings and the 0..1 numbers as given and does no arithmetic beyond
 pixels.
 
-    schema   int     11
+    schema   int     13
     state    str     "ok" | "empty" | "missing" | "corrupt" | "error"
     message  str     "" when state is "ok"; otherwise ONE line to show instead
                      of the card body ("No screen time recorded yet", ...)
@@ -46,7 +46,7 @@ pixels.
         key         str  "2026-10-05"
         total_ms    int
         total_text  str  "2h 12m" (agx's format: "0m", "45s", "12m", "2h", "2h 5m")
-        label       str  "today"
+        label       str  "active today" (M154: the number is Active)
         pill        str  "Mon · Oct 5"
     rows     list    the glance's rows (= day.rows): up to 6 named apps, largest first, then
                      "Other" when anything is left. They always add up to
@@ -75,9 +75,8 @@ pixels.
     cards); every page has:
         key         str  "2026-10-05" (day), the Monday "2026-09-28" (week),
                          "2026-09" (month), "2026" (year)
-        label       str  "today" | "yesterday" | "day"; "this week" | "last week" |
-                         "week"; "this month" | "last month" | "month"; "this year"
-                         | "last year" | "year"
+        label       str  "active" on every page (M154: the number is Active; the
+                         page's dates say which)
         total_ms, total_text   the period's days so far (archive days included;
                          Month and Year add legacy month lumps)
         rows, segments   that period's top six + Other, as today's, adding up to
@@ -90,7 +89,9 @@ pixels.
         line        object, the page's comparison with the all-time average of its
                     kind (TD38; the Year's is its daily average only):
             state       "baseline" (not enough history yet) | "near" | "above" |
-                        "below" ("" on the Year)
+                        "below" ("" on the Year) | "first" (M155: the
+                        ledger's first day, begun after its midnight:
+                        "ledger from 3:29 PM", muted; no comparison)
             text        "average starts Oct 19" (baseline: muted, not bold);
                         "≈ average"; "▲ 40m above average"; a finished period
                         under it "▼ 25m below average"; today under it "average
@@ -105,6 +106,8 @@ pixels.
                     Year's average month, "avg 22h 51m a month"; 0, "", null
                     without one. The Day's hourly chart has none (its line
                     compares the day with the average day).
+        ledger      the period's Ledger page (M154): ledger_view.page's
+                    document, its fields in docs/time-card-contract.md
         y_max_ms    what y = 1 means (y_max_text is no longer painted, TD38)
         ticks       the time scale: list of {ms, text, y}, each a faint gridline at
                     y (= ms / y_max_ms) labelled in the left gutter. Week, Month
@@ -177,9 +180,16 @@ pixels.
 
 ARCHIVE (TD20). Days past the tracker's 365-day window keep their apps in
 archive/<year>.json beside history.json and are read as ordinary days; a day
-history.json still holds wins over its archived copy, so it counts once. The
-one exception is a day listed in archive/preferred-days.json (M75): there
-the archived record stands in for history.json's, whole.
+history.json still holds wins over its archived copy, so it counts once.
+
+FRESH START (M155). Time counts by the rule from the ledger's first day: the
+date of the earliest file in ledger/ beside history.json, or today when there
+is none. Nothing recorded before that day is read at all (days, archived
+days, legacy month and year totals), wherever they still lie; and the first
+day counts only its ledger minutes: a record of it that holds more than its
+ledger's Active (0.9.5 added the tracker's earlier part) is made again from
+the ledger's own file. python/fresh_start.py moves the old days out of the
+way; this holds whether or not it has.
 
 TOTALS. Days, the per-day archive and legacy month lumps are disjoint by
 construction (upstream's mergeYear makes the same assumption) and are summed;
@@ -203,7 +213,8 @@ All history, never a rolling window: the ‹ › pages show recent periods one b
 NAMES (TD17, M149). A row's label is the first of: (1) names.json "rename" on
 the exact stored key, else without case when it hits exactly one stored key;
 (2) a curated built-in (claude -> Claude Code, the shells -> Terminal,
-nvim -> Neovim); (3) a desktop entry's plain Name= (XDG data dirs and the
+nvim -> Neovim; Omarchy's window for the default coding agent, which its
+launcher calls only "Agent" -> Coding agent, M175); (3) a desktop entry's plain Name= (XDG data dirs and the
 flatpak exports, then Omarchy's own launchers as it ships them; matched by
 file id, else StartupWMClass, both without case; else StartupWMClass trimmed
 as the tracker trims a web app's window, chrome-<host>__<path>-Default being
@@ -263,6 +274,9 @@ sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 
 import app_names  # the names no launcher gives by id or class (M149)
+import ledger_view  # the Ledger page, from the days' ledger blocks (M154)
+import one_app  # one app, one row: which keys are one app (M172)
+import shown  # a list's shown times add up to its shown total (M157)
 
 # The colour core both halves share (python/theme.py, beside this file).
 from theme import (
@@ -280,7 +294,9 @@ from theme import (
 DATA_DIR = os.path.join(os.path.expanduser("~"), ".config", "omarchy", "worldpoint")
 DEFAULT_HISTORY = os.path.join(DATA_DIR, "history.json")
 DEFAULT_NAMES = os.path.join(DATA_DIR, "names.json")
-SCHEMA = 11
+SCHEMA = 13
+GLANCE_LABEL = "active today"  # the hero's label: Active (M154)
+ACTIVE_LABEL = "active"
 
 DAY_KEY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MONTH_KEY_RE = re.compile(r"^\d{4}-\d{2}$")
@@ -380,8 +396,10 @@ def as_ms(v):
     return int(v)
 
 
-def load_history(path):
-    """(history, state). state is "ok", "missing" or "corrupt". Opens read-only."""
+def load_history(path, today=None):
+    """(history, state). state is "ok", "missing" or "corrupt". Opens read-only.
+    Only what was recorded from the ledger's first day on (M155): `today`
+    names that day when the ledger has no file yet (default: today)."""
     try:
         with open(path, "rb") as f:
             raw = f.read()
@@ -396,45 +414,79 @@ def load_history(path):
     if not isinstance(doc, dict):
         return None, "corrupt"
     hist = sanitize(doc)
-    merge_archive(hist, os.path.join(os.path.dirname(path), "archive"))
+    folder = os.path.dirname(path)
+    merge_archive(hist, os.path.join(folder, "archive"))
+    start_fresh(hist, folder, today or local_now().date())
     return hist, "ok"
 
 
 ARCHIVE_FILE_RE = re.compile(r"^\d{4}\.json$")
-PREFERRED_FILE = "preferred-days.json"
+LEDGER_FILE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
 
 
-def preferred_days(directory):
-    """M75: the days whose archived record stands in for history.json's own,
-    listed in <directory>/preferred-days.json ({"schema": 1, "days": [...]}).
-    The import writes it for a day the older Screen Time recorded whole and
-    Worldpoint only in part (its first day): one source per day, never a sum,
-    and history.json, the tracker's file, is not touched. A list that cannot
-    be read prefers nothing."""
+def first_ledger_day(folder, today):
+    """M155: the date of the earliest file in <folder>/ledger, or today when
+    there is none. The rule's first day: nothing before it is read."""
     try:
-        with open(os.path.join(directory, PREFERRED_FILE), "rb") as f:
-            doc = json.loads(f.read().decode("utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
-        return frozenset()
-    if not isinstance(doc, dict) or doc.get("schema") != 1:
-        return frozenset()
-    days = doc.get("days")
-    return frozenset(
-        k
-        for k in (days if isinstance(days, list) else ())
-        if isinstance(k, str) and parse_day(k) is not None
+        names = os.listdir(os.path.join(folder, "ledger"))
+    except OSError:
+        names = []
+    days = sorted(
+        m.group(1)
+        for m in map(LEDGER_FILE_RE.match, names)
+        if m and parse_day(m.group(1)) is not None
     )
+    return days[0] if days else day_key(today)
+
+
+def start_fresh(hist, folder, today):
+    """M155: leave out everything recorded before the ledger's first day
+    (days, the per-day archive totals, legacy month lumps that begin before
+    it), and keep of the first day only its ledger minutes. hist["first"] is
+    that day."""
+    first = first_ledger_day(folder, today)
+    hist["first"] = first
+    hist["days"] = {k: rec for k, rec in hist["days"].items() if k >= first}
+    hist["years"] = {k: ms for k, ms in hist["years"].items() if k >= first}
+    hist["months"] = {k: ms for k, ms in hist["months"].items() if f"{k}-01" >= first}
+    rec = hist["days"].get(first)
+    if rec is not None and mixed(rec):
+        hist["days"][first] = ledger_record(folder, first, rec)
+
+
+def mixed(rec):
+    """Whether a day record holds more than its ledger's minutes: 0.9.5 added
+    the tracker's part of the ledger's first day to it (its total is then
+    more than its Active). The same test as python/fresh_start.py's."""
+    block = rec.get("ledger")
+    return isinstance(block, dict) and rec["total"] != block.get("active")
+
+
+def ledger_record(folder, day, rec):
+    """The day's record made again from its ledger file alone; when the file
+    cannot be read, the day keeps its ledger's accounting and no app time
+    (never time from before the ledger)."""
+    import minute_ledger
+
+    doc = minute_ledger.read_json(os.path.join(folder, "ledger", f"{day}.json"))
+    if (
+        doc
+        and doc.get("schema") == minute_ledger.SCHEMA
+        and isinstance(doc.get("runs"), list)
+    ):
+        fresh = sanitize({"days": {day: minute_ledger.record_of_doc(doc)}})["days"]
+        if day in fresh:
+            return fresh[day]
+    return {"total": 0, "apps": {}, "ledger": rec["ledger"]}
 
 
 def merge_archive(hist, directory):
     """TD20: days past the tracker's 365-day window live, apps and all, in
     <directory>/<year>.json ({"schema": 1, "days": {...}}). They join
     hist["days"], cleaned like history's own; a day history.json still holds
-    wins (after a crash a day can sit in both, and must count once), but for
-    a preferred day (M75), where the archived record wins: either way one
+    wins (after a crash a day can sit in both, and must count once): one
     record per day. Unreadable files are skipped: the archiver moves them
     aside, the engine never writes."""
-    preferred = preferred_days(directory)
     try:
         names = sorted(n for n in os.listdir(directory) if ARCHIVE_FILE_RE.match(n))
     except OSError:
@@ -449,7 +501,7 @@ def merge_archive(hist, directory):
             continue
         days = sanitize({"days": doc.get("days")})["days"]
         for key, rec in days.items():
-            if key not in hist["days"] or key in preferred:
+            if key not in hist["days"]:
                 hist["days"][key] = rec
 
 
@@ -484,6 +536,9 @@ def sanitize(doc):
             )
         ):
             days[k]["hours"] = [int(h) for h in hours]
+        block = ledger_view.clean_block(v.get("ledger"))  # M154: a ledger day
+        if block is not None:
+            days[k]["ledger"] = block
     years = {}
     raw_years = doc.get("years")
     for y, entries in raw_years.items() if isinstance(raw_years, dict) else ():
@@ -585,7 +640,8 @@ KNOWN_WINDOWS = {
     "hyprland-donate-screen": "Hyprland",
     "hyprland-update-screen": "Hyprland",
     "hyprland-welcome": "Hyprland",
-    "aquamarine": "Hyprland",
+    # no window in front: the desktop itself (Hyprland's backend's class)
+    "aquamarine": "Desktop",
     "org.omarchy.about": "About",
 }
 # agx's Model.js patterns: a Chromium web app shows its host, a reverse-DNS id
@@ -881,29 +937,41 @@ def launch_hosts(exe, tools):
     return exec_hosts(exe) | app_names.handler_hosts(command, tools)
 
 
-def desktop_name(key, index):
-    """The Name of the one entry whose file id, else whose StartupWMClass,
-    equals the key without case; else whose StartupWMClass is the key once
-    trimmed as the tracker trims a web app's window (M149); else, for a
-    web-app key (chrome-<host>...), of the one entry whose Exec= opens a URL
-    on that host (TD19b); else of the one entry that starts this window
-    (app_names.launched_name). Several entries with different Names are no
-    match (never guess); several with the same Name are that Name."""
+def desktop_hit(key, index):
+    """(Name, file ids) of the one entry whose file id, else whose
+    StartupWMClass, equals the key without case; else whose StartupWMClass
+    is the key once trimmed as the tracker trims a web app's window (M149);
+    else, for a web-app key (chrome-<host>...), of the one entry whose Exec=
+    opens a URL on that host (TD19b); else of the one entry that starts this
+    window (app_names.launched_hit). Several entries with different Names
+    are no match (never guess); several with the same Name are that Name.
+    (None, ()) when none names it. The ids are every launcher that names
+    the key: one whose id and one whose class it is, when both say the
+    Name, are one app (M172)."""
     k = key.lower()
     for field in (0, 2):
-        names = {e[1] for e in index if e[field] and e[field].lower() == k}
-        if len(names) == 1:
-            return names.pop()
-    trimmed = {e[1] for e in index if app_names.trimmed_class(e[2]) == k}
-    if len(trimmed) == 1:
-        return trimmed.pop()
+        name, ids = app_names.one_hit(
+            [e for e in index if e[field] and e[field].lower() == k]
+        )
+        if name:
+            both, all_ids = app_names.one_hit(
+                [e for e in index if k in (e[0].lower(), (e[2] or "").lower())]
+            )
+            return name, all_ids if both == name else ids
+    hit = app_names.one_hit([e for e in index if app_names.trimmed_class(e[2]) == k])
+    if hit[0]:
+        return hit
     web = WEB_APP_RE.match(key)
     if web:
         host = bare_host(web.group(2))
-        by_host = {e[1] for e in index if host in e[3]}
-        if len(by_host) == 1:
-            return by_host.pop()
-    return app_names.launched_name(key, index)
+        hit = app_names.one_hit([e for e in index if host in e[3]])
+        if hit[0]:
+            return hit
+    return app_names.launched_hit(key, index)
+
+
+def desktop_name(key, index):
+    return desktop_hit(key, index)[0]
 
 
 def strip_toolkit(key):
@@ -981,6 +1049,12 @@ class Names:
         self._desktop = None  # read on first use, once per run
         self._tools = []
         self._resolved = {}
+        self._stored = sorted(stored)
+        self._own_hits = {}  # key: (label, source) with no rename
+        self._via = {}  # key: what named it, ("ids", file ids) or ("key", key)
+        self._groups = None  # one_app.Groups, made on first use (M172)
+        self._named_in = {}  # group: [(label, source, key)]
+        self._joined = set()
 
     def desktop(self):
         """The launchers, in two tiers: the XDG folders', then Omarchy's own
@@ -994,12 +1068,16 @@ class Names:
             )
         return self._desktop
 
-    def launcher(self, key):
+    def launcher_hit(self, key):
+        """(Name, file ids) of the first tier's launchers that name the key."""
         for index in self.desktop():
-            name = desktop_name(key, index)
-            if name:
-                return name
-        return None
+            hit = desktop_hit(key, index)
+            if hit[0]:
+                return hit
+        return None, ()
+
+    def launcher(self, key):
+        return self.launcher_hit(key)[0]
 
     def resolve(self, key):
         """(label, source): rename, builtin or desktop (TD17); else what
@@ -1013,22 +1091,44 @@ class Names:
         hit = self.renamed.get(key)
         if hit:
             return hit[0], "rename"
-        return self._named(key) or self._unnamed(key)
+        return self._own(key)
+
+    def _own(self, key):
+        """(label, source) with no rename, and what named it in _via."""
+        if key not in self._own_hits:
+            plain = one_app.unescaped(key)
+            if plain != key:
+                # systemd's escapes are no part of the name (M172); a key in
+                # them is a unit, a service, never a command typed in a terminal
+                own = self._own(plain)
+                if own[1] == "terminal":
+                    own = (app_names.words_of(plain) or app_names.UNNAMED, "cleaned")
+                else:
+                    self._via[key] = ("key", plain)
+                self._own_hits[key] = own
+            else:
+                self._own_hits[key] = self._named(key) or self._unnamed(key)
+        return self._own_hits[key]
 
     def _named(self, key):
         """A certain name: a built-in or a launcher's, or None."""
+        if key in app_names.OMARCHY_WINDOWS:
+            # M175: said plainly, before the launcher's one word for it
+            return app_names.OMARCHY_WINDOWS[key], "builtin"
         if key in CURATED_NAMES:
             return CURATED_NAMES[key], "builtin"
-        name = self.launcher(key)
+        name, ids = self.launcher_hit(key)
         if name:
+            self._via[key] = ("ids", ids)
             return name, "desktop"
         if key in LEGACY_NAMES:
             return LEGACY_NAMES[key], "builtin"
         # imv-wayland is imv: retry the desktop lookup without the toolkit (TD19b)
         base = strip_toolkit(key)
         if base != key:
-            name = self.launcher(base)
+            name, ids = self.launcher_hit(base)
             if name:
+                self._via[key] = ("ids", ids)
                 return name, "desktop"
         if key in TERMINAL_APPS:
             return TERMINAL_APPS[key], "builtin"
@@ -1045,37 +1145,52 @@ class Names:
             )
             if name:
                 return name, "extension"
-            return self._browser(ext.group(1), browser), "browser"
+            return self._browser_of(key, ext.group(1), browser), "browser"
         local = app_names.LOCAL_PAGE_RE.match(key)
         if local:
-            return self._browser(local.group(1), ""), "browser"
+            return self._browser_of(key, local.group(1), ""), "browser"
         web = WEB_APP_RE.match(key)
         if web:
             name = app_names.host_name(web.group(2))
             if name:
                 return name, "cleaned"
-            return self._browser(key.split("-", 1)[0], ""), "browser"
+            return self._browser_of(key, key.split("-", 1)[0], ""), "browser"
         base = strip_toolkit(key)
         command = app_names.omarchy_command(base)
         if command:
             # Omarchy's terminal window for a command: that command's name,
             # and Terminal for one with none
-            return self._named(command) or (app_names.TERMINAL, "terminal")
+            named = self._named(command)
+            if named:
+                self._via[key] = ("key", command)
+                return named
+            return app_names.TERMINAL, "terminal"
         if REVERSE_DNS_RE.match(base):
             for index in self.desktop():
-                name = app_names.family_name(base, index)
+                name, ids = app_names.family_hit(base, index)
                 if name:
+                    self._via[key] = ("ids", ids)
                     return name, "desktop"
-            return self._terminal_app(base) or (
+            return self._terminal_app(key, base) or (
                 app_names.id_name(base) or app_names.UNNAMED,
                 "cleaned",
             )
         self.desktop()
         if app_names.is_window_id(base):
-            return self._terminal_app(base) or app_names.plain_word(base, self._tools)
+            return self._terminal_app(key, base) or app_names.plain_word(
+                base, self._tools
+            )
         return app_names.plain_word(base, self._tools)
 
-    def _terminal_app(self, window_id):
+    def _browser_of(self, key, prefix, holder):
+        """_browser's name, the key linked to that browser's (M172)."""
+        browser = self._browser_key(prefix, holder)
+        if browser:
+            self._via[key] = ("key", browser)
+            return self.resolve(browser)[0]
+        return app_names.BROWSER
+
+    def _terminal_app(self, key, window_id):
         """For a window id whose last part is a terminal app's command,
         what that command itself reads (M151): org.preview.btop is btop,
         its launcher's Name where one names it, else its built-in name, so
@@ -1088,26 +1203,105 @@ class Names:
         own = CURATED_NAMES.get(word) or TERMINAL_APPS.get(word)
         if not own or own == app_names.TERMINAL:
             return None
-        return self._named(word)
+        named = self._named(word)
+        if named:
+            self._via[key] = ("key", word)
+        return named
 
-    def _browser(self, prefix, holder):
-        """The name of the browser a window is in: the one that holds the
-        extension, else the one browser of that prefix a launcher names,
-        else "Browser". Chromium's windows say "chrome" as Chrome's do."""
+    def _browser_key(self, prefix, holder):
+        """The browser a window is in: the one that holds the extension,
+        else the one browser of that prefix a launcher names, else None
+        ("Browser"). Chromium's windows say "chrome" as Chrome's do."""
         keys = [holder] if holder else app_names.BROWSER_KEYS.get(prefix.lower(), ())
-        named = [k for k in keys if k in self.renamed or self.launcher(k)]
         if holder or len(keys) == 1:
-            return self.resolve(keys[0])[0]
-        return self.resolve(named[0])[0] if len(named) == 1 else app_names.BROWSER
+            return keys[0]
+        named = [k for k in keys if k in self.renamed or self.launcher(k)]
+        return named[0] if len(named) == 1 else None
+
+    def _links(self, key):
+        """The nodes a key is linked to (one_app, M172): a rename's name;
+        the launchers that name it, or the key it is named as, else its own
+        name; the browser its name says, by the browser table."""
+        out = []
+        hit = self.renamed.get(key)
+        if hit:
+            out.append(one_app.node_of_name(hit[0]))
+        name, _ = self._own(key)
+        via = self._via.get(key)
+        if via and via[0] == "ids":
+            out += [one_app.node_of_launcher(i) for i in via[1]]
+        elif via:
+            out.append(one_app.node_of_key(via[1]))
+        elif not hit:
+            # a renamed key's name is the rename: its own ("Terminal") would
+            # bring every other key of that name onto the renamed row
+            out.append(one_app.node_of_name(name))
+        alias = one_app.alias_of(key)
+        if alias:
+            out.append(one_app.node_of_key(alias))
+        return out
+
+    def _join(self, key):
+        """Put a key and every key it is named as into the groups."""
+        todo = [key]
+        while todo:
+            k = todo.pop()
+            if k in self._joined:
+                continue
+            self._joined.add(k)
+            node = one_app.node_of_key(k)
+            self._groups.find(node)
+            for link in self._links(k):
+                if link.startswith("key:"):
+                    todo.append(link[len("key:") :])
+                self._groups.union(node, link)
+            self._named_in.clear()
+
+    def group(self, key):
+        """The app a key is (M172): every stored key is joined first, so a
+        key's group never depends on which page asked."""
+        if self._groups is None:
+            self._groups = one_app.Groups()
+            for k in self._stored:
+                self._join(k)
+            self._join_renamed_alike()
+        self._join(key)
+        return self._groups.find(one_app.node_of_key(key))
+
+    def _join_renamed_alike(self):
+        """A rename puts its key on the row already shown under that name,
+        as names.json has always said: the user named them one. Only a
+        rename does; two apps that merely share a name stay two (M172)."""
+        wanted = {self.renamed[k][0] for k in self._stored if self.renamed.get(k)}
+        if not wanted:
+            return
+        for k in self._stored:
+            name = self.label(k)
+            if name in wanted:
+                self._groups.union(one_app.node_of_key(k), one_app.node_of_name(name))
+        self._named_in.clear()
 
     def label(self, key):
-        return self.resolve(key)[0]
+        """The name of the app a key is: one name for all its keys (M172)."""
+        group = self.group(key)
+        if not self._named_in:
+            for node in list(self._groups.parent):
+                if node.startswith("key:"):
+                    k = node[len("key:") :]
+                    label, source = self.resolve(k)
+                    self._named_in.setdefault(self._groups.find(node), []).append(
+                        (label, source, k)
+                    )
+        return one_app.best_label(self._named_in.get(group)) or self.resolve(key)[0]
 
 
 def stored_keys(hist):
+    """Every key names.json may name: each day's apps, and every program the
+    ledger saw run (M154), so one that only ran can be renamed or hidden."""
     keys = set()
     for rec in hist["days"].values():
         keys.update(rec["apps"])
+        keys.update(ledger_view.ran_keys(rec))
     return keys
 
 
@@ -1267,9 +1461,10 @@ def row_vs_text(hist, row, day_keys, names, current):
     if row["other"] or len(day_keys) < AVERAGE_NEEDS["day"]:
         return ""
     total = 0
+    apps = {names.group(key) for key in row["keys"]}
     for k in day_keys:
         for key, ms in day_apps(hist, parse_day(k)).items():
-            if key not in names.hidden and names.label(key) == row["name"]:
+            if key not in names.hidden and names.group(key) in apps:
                 total += ms
     mean = js_round(total / len(day_keys))
     state = compare(row["value_ms"], mean)
@@ -1438,10 +1633,14 @@ def short_date(d, today):
     return text if d.year == today.year else f"{text}, {d.year}"
 
 
-def footer(totals, lumps, today):
+def footer(totals, lumps, today, ledger_first=None):
+    """This week and all-time; all-time counts from the ledger's first day
+    (M155), or the first tracked day for a history read without one."""
     week = sum(totals.get(day_key(d), 0) for d in week_days(today))
     all_time = sum(totals.values()) + sum(lumps.values())
     first = first_day(totals, lumps)
+    if first is not None and ledger_first and parse_day(ledger_first) is not None:
+        first = min(first, parse_day(ledger_first))
     since = f"since {short_date(first, today)}" if first else ""
     return {
         "week_ms": week,
@@ -1482,31 +1681,48 @@ def year_bars(months, year, today, first, scale=0):
     return bars, y_max
 
 
-def year_line(year, today, first, install, total, totals):
-    """The daily average over the year's completed days: January 1 (or the
-    first tracked day) to December 31 (or yesterday). Today counts only when it
-    is the only day (audit C5: a half-done day pulls an average down), and so
-    does the install day, the first tracked day (TD47, as TD45)."""
-    start = datetime.date(year, 1, 1)
-    end = min(datetime.date(year, 12, 31), today)
+def year_days(y, today):
+    d = datetime.date(y, 1, 1)
+    end = min(datetime.date(y, 12, 31), today)
+    out = []
+    while d <= end:
+        out.append(d)
+        d += datetime.timedelta(days=1)
+    return out
+
+
+def year_line(y, today, totals, periods):
+    """The year's daily average over its completed days since the ledger
+    began (M154; its first, partial day left out, as the install day was,
+    TD47): from January 1 or that day, to December 31 or yesterday, every
+    day counted, a day with no time as none (audit C5: a
+    half-done day pulls an average down). It starts when the Day page's
+    does (M156): three whole ledger days with time, the one rule for every
+    daily average; until then, that date."""
+    first = periods["ledger"]
+    if first is not None and day_key(first) not in periods["full"]:
+        first += datetime.timedelta(days=1)  # its first day is partial
+    start = datetime.date(y, 1, 1)
+    end = min(datetime.date(y, 12, 31), today - datetime.timedelta(days=1))
     if first is not None and first > start:
         start = first
-    days = (end - start).days + 1 if first is not None and start <= end else 0
-    covered = days
-    if end == today and days > 1:
-        total, days = total - totals.get(day_key(today), 0), days - 1
-    if install is not None and start <= install <= end and install < today and days > 1:
-        total, days = total - totals.get(day_key(install), 0), days - 1
-        if install == start:
-            start = install + datetime.timedelta(days=1)
-    avg = js_round(total / days) if days > 0 else 0
-    starts_late = covered > 0 and start != datetime.date(year, 1, 1)
-    since = f" since {short_date(start, today)}" if starts_late else ""
-    return avg, {
-        "state": "",
-        "text": f"{fmt(avg)} a day{since}",
-        "days": days,
-    }
+    have = len(periods["day"])
+    if first is None or start > end or have < AVERAGE_NEEDS["day"]:
+        starts = average_starts("day", have, today, periods["since"])
+        return 0, {
+            "state": "baseline",
+            "text": f"average starts {short_date(starts, today)}",
+            "days": 0,
+        }
+    days = (end - start).days + 1
+    total = sum(
+        totals.get(day_key(start + datetime.timedelta(days=i)), 0) for i in range(days)
+    )
+    avg = js_round(total / days)
+    tail = (
+        f" since {short_date(start, today)}" if start != datetime.date(y, 1, 1) else ""
+    )
+    return avg, {"state": "", "text": f"{fmt(avg)} a day{tail}", "days": days}
 
 
 def segments_of(rows, total):
@@ -1559,20 +1775,13 @@ def year_page(hist, totals, lumps, y, today, first, names, palette, periods):
     mean, n = average(periods["month"], None)
     has_mean = n >= AVERAGE_NEEDS["month"]
     bars, y_max = year_bars(months, y, today, first, mean if has_mean else 0)
-    avg, line = year_line(y, today, first, first_tracked(totals), total, totals)
+    avg, line = year_line(y, today, totals, periods)
     days = [k for k in hist["days"] if k.startswith(f"{y}-") and parse_day(k) <= today]
     rows = fold_rows(apps_of(hist, [parse_day(k) for k in days]), total, names, palette)
-    label = (
-        "this year"
-        if y == today.year
-        else "last year"
-        if y == today.year - 1
-        else "year"
-    )
     return {
         "key": str(y),
         "year": y,
-        "label": label,
+        "label": ACTIVE_LABEL,
         "total_ms": total,
         "total_text": fmt(total),
         "avg_ms": avg,
@@ -1584,6 +1793,7 @@ def year_page(hist, totals, lumps, y, today, first, names, palette, periods):
         "ticks": scale_ticks(y_max, mean_fields(mean, n, "month", y_max)["mean_y"]),
         "rows": rows,
         "segments": segments_of(rows, total),
+        "ledger": ledger_page(hist, periods, year_days(y, today), "year", today, names, rows),
         "prev": str(y - 1) if first is not None and first.year < y else None,
         "next": str(y + 1) if y < today.year else None,
     }  # fmt: skip
@@ -1651,7 +1861,7 @@ def week_page(hist, totals, monday, today, first, names, palette, periods):
     now = monday == monday_of(today)
     mean, n = average(periods["week"], key, today.weekday() + 1 if now else None)
     by = f" by {WEEKDAYS[today.weekday()]}" if now else ""
-    line = average_line("week", total, mean, n, now, by, today, first)
+    line = average_line("week", total, mean, n, now, by, today, periods["since"])
     # the dashed line: the one average day (TD41)
     day_mean, day_n = average(periods["day"], None)
     has_mean = day_n >= AVERAGE_NEEDS["day"]
@@ -1660,15 +1870,10 @@ def week_page(hist, totals, monday, today, first, names, palette, periods):
     )
     current = monday_of(today)
     week = datetime.timedelta(days=7)
-    label = (
-        "this week" if monday == current
-        else "last week" if monday == current - week
-        else "week"
-    )  # fmt: skip
     return {
         "key": day_key(monday),
         "range_text": week_range_text(monday, today),
-        "label": label,
+        "label": ACTIVE_LABEL,
         "total_ms": total,
         "total_text": fmt(total),
         "avg_ms": avg,
@@ -1680,6 +1885,7 @@ def week_page(hist, totals, monday, today, first, names, palette, periods):
         "ticks": scale_ticks(y_max, mean_fields(day_mean, day_n, "day", y_max)["mean_y"]),
         "rows": rows,
         "segments": segments_of(rows, total),
+        "ledger": ledger_page(hist, periods, days, "week", today, names, rows),
         "prev": day_key(monday - week) if first is not None and first < monday else None,
         "next": day_key(monday + week) if monday < current else None,
     }  # fmt: skip
@@ -1731,7 +1937,7 @@ def month_page(hist, totals, lumps, first_of, today, first, names, palette, peri
     now = first_of == today.replace(day=1)
     mean, n_used = average(periods["month"], key, today.day if now else None)
     by = f" by {MONTHS[today.month - 1]} {today.day}" if now else ""
-    line = average_line("month", total, mean, n_used, now, by, today, first)
+    line = average_line("month", total, mean, n_used, now, by, today, periods["since"])
     # the dashed line: the one average day (TD41)
     day_mean, day_n = average(periods["day"], None)
     has_mean = day_n >= AVERAGE_NEEDS["day"]
@@ -1740,15 +1946,10 @@ def month_page(hist, totals, lumps, first_of, today, first, names, palette, peri
         totals, days, labels, today, first, day_mean if has_mean else 0
     )
     current = today.replace(day=1)
-    label = (
-        "this month" if first_of == current
-        else "last month" if first_of == month_before(current)
-        else "month"
-    )  # fmt: skip
     return {
         "key": first_of.strftime("%Y-%m"),
         "range_text": month_text(first_of, today),
-        "label": label,
+        "label": ACTIVE_LABEL,
         "total_ms": total,
         "total_text": fmt(total),
         "avg_ms": avg,
@@ -1760,6 +1961,7 @@ def month_page(hist, totals, lumps, first_of, today, first, names, palette, peri
         "ticks": scale_ticks(y_max, mean_fields(day_mean, day_n, "day", y_max)["mean_y"]),
         "rows": rows,
         "segments": segments_of(rows, total),
+        "ledger": ledger_page(hist, periods, days, "month", today, names, rows),
         "prev": month_before(first_of).strftime("%Y-%m") if first is not None and first < first_of else None,
         "next": month_after(first_of).strftime("%Y-%m") if first_of < current else None,
     }  # fmt: skip
@@ -1774,15 +1976,17 @@ def day_page(hist, totals, d, today, first, names, palette, periods, now_hour):
     total = totals.get(day_key(d), 0)
     rows = fold_rows(day_apps(hist, d), total, names, palette)
     mean, n = average(periods["day"], day_key(d))
-    line = average_line("day", total, mean, n, d == today, "", today, first)
+    line = average_line("day", total, mean, n, d == today, "", today, periods["since"])
+    began = ledger_view.began_text(hist["days"].get(day_key(d)))
+    if began:
+        line = first_line(began)
     day_keys = [p["key"] for p in periods["day"] if p["key"] != day_key(d)]
     for r in rows:
         r["vs_text"] = row_vs_text(hist, r, day_keys, names, d == today)
     one = datetime.timedelta(days=1)
-    label = "today" if d == today else "yesterday" if d == today - one else "day"
     return {
         "key": day_key(d),
-        "label": label,
+        "label": ACTIVE_LABEL,
         "pill": pill(d) if d.year == today.year else f"{pill(d)}, {d.year}",
         "total_ms": total,
         "total_text": fmt(total),
@@ -1790,19 +1994,49 @@ def day_page(hist, totals, d, today, first, names, palette, periods, now_hour):
         "hours": hour_chart(hist, totals, d, today, now_hour),
         "rows": rows,
         "segments": segments_of(rows, total),
+        "ledger": ledger_page(hist, periods, [d], "day", today, names, rows),
         "prev": day_key(d - one) if first is not None and d - one >= first else None,
         "next": day_key(d + one) if d < today else None,
     }  # fmt: skip
 
 
-def all_periods(totals, lumps, today):
-    """Every completed day, week and month the averages rest on (TD38)."""
-    first, first_all = first_tracked(totals), first_day(totals, lumps)
-    return {
-        "day": day_periods(totals, today),
-        "week": week_periods(totals, today, first),
-        "month": month_periods(totals, lumps, today, first_all),
+def all_periods(totals, lumps, today, hist=None):
+    """Every completed day, week and month the averages rest on (TD38): from
+    card schema 12 only the ledger's (M154). A day counts when the ledger
+    recorded it whole; a week or a month when it began on or after the
+    ledger's first day (that day partial, as the install day was, TD45). A
+    day before the ledger is left out of all of them. `since` is the day the
+    averages count from (average_starts), `ledger` the ledger's first day or
+    None, `full` the days it recorded whole."""
+    full = set(ledger_view.full_ledger_days(hist)) if hist is not None else set()
+    first_l = ledger_view.first_ledger_day(hist) if hist is not None else None
+    first = parse_day(first_l) if first_l else None
+    since = first if first is not None else today
+    ledger_totals = {
+        k: ms for k, ms in totals.items() if first is not None and parse_day(k) >= first
     }
+    days = [period(k, [ms]) for k, ms in sorted(ledger_totals.items())
+            if k in full and parse_day(k) < today and ms >= PERIOD_MIN_MS]  # fmt: skip
+    return {
+        "day": days,
+        "week": week_periods(ledger_totals, today, first),
+        "month": month_periods(ledger_totals, {}, today, first),
+        "since": since,
+        "ledger": first,
+        "full": full,
+    }
+
+
+def first_line(began):
+    """M155: the ledger's first day, begun after its midnight, says from when
+    instead of comparing: "ledger from 3:29 PM"."""
+    return {"state": "first", "text": ledger_view.PARTLY.format(first=began),
+            "average_ms": 0, "average_text": "", "periods": 0}  # fmt: skip
+
+
+def ledger_page(hist, periods, days, kind, today, names, rows=()):
+    return ledger_view.page(hist, [day_key(d) for d in days], kind, day_key(today), names, fmt,
+                            lambda key: short_date(parse_day(key), today), rows)  # fmt: skip
 
 
 def page_for(hist, kind, key, today, names, palette=None, now_hour=0):
@@ -1813,7 +2047,7 @@ def page_for(hist, kind, key, today, names, palette=None, now_hour=0):
     totals = daily_totals(hist, today)
     lumps = month_lumps(hist, today)
     first, first_all = first_tracked(totals), first_day(totals, lumps)
-    periods = all_periods(totals, lumps, today)
+    periods = all_periods(totals, lumps, today, hist)
     d = parse_day(key) if kind in ("day", "week") else None
     if kind == "day" and d is not None and first is not None and first <= d <= today:
         return day_page(
@@ -1863,7 +2097,7 @@ def empty_card(state, now, message=None):
             "key": "",
             "total_ms": 0,
             "total_text": "",
-            "label": "today",
+            "label": GLANCE_LABEL,
             "pill": "",
         },
         "rows": [],
@@ -1916,25 +2150,34 @@ def fold_rows(apps, total, names, palette=None):
     # this run's row colours (TD30); the text verbs pass none and paint none
     swatches = palette["swatches"] if palette else [""] * MAX_ROWS
     other_swatch = palette["other"] if palette else ""
-    by_label, keys_of, other_keys = {}, {}, []
+    # one row per app, whichever of its keys the time came from (M172)
+    by_app, keys_of, other_keys = {}, {}, []
     for key, ms in apps.items():
         if key in names.hidden:
             other_keys.append(key)
             continue
-        label = names.label(key)
-        by_label[label] = by_label.get(label, 0) + ms
-        keys_of.setdefault(label, []).append(key)
+        app = names.group(key)
+        by_app[app] = by_app.get(app, 0) + ms
+        keys_of.setdefault(app, []).append(key)
     rows = []
-    for label, ms in sorted(by_label.items(), key=lambda kv: (-kv[1], kv[0])):
+    ranked = sorted(
+        by_app.items(), key=lambda kv: (-kv[1], names.label(keys_of[kv[0]][0]), kv[0])
+    )
+    for app, ms in ranked:
+        label = names.label(keys_of[app][0])
         if ms >= MIN_ROW_MS and len(rows) < MAX_ROWS:
             rows.append(
-                make_row(label, keys_of[label], ms, swatches[len(rows)], other=False)
+                make_row(label, keys_of[app], ms, swatches[len(rows)], other=False)
             )
         else:
-            other_keys.extend(keys_of[label])
+            other_keys.extend(keys_of[app])
     other = total - sum(r["value_ms"] for r in rows)
     if other > 0:
         rows.append(make_row(OTHER, other_keys, other, other_swatch, other=True))
+    # M157: the shown rows add up to the shown total, not each rounded alone
+    texts, _ = shown.texts(total, [r["value_ms"] for r in rows], fmt)
+    for r, text in zip(rows, texts):
+        r["value_text"] = text
     return rows
 
 
@@ -1950,7 +2193,7 @@ def build_card(hist, state, now, names_doc):
         "key": day_key(today),
         "total_ms": total,
         "total_text": fmt(total),
-        "label": "today",
+        "label": GLANCE_LABEL,
         "pill": pill(today),
     }
     names = Names(*names_doc, stored_keys(hist))
@@ -1959,10 +2202,10 @@ def build_card(hist, state, now, names_doc):
     card["names"] = {"state": names.state}
     totals = daily_totals(hist, today)
     lumps = month_lumps(hist, today)
-    card["footer"] = footer(totals, lumps, today)
+    card["footer"] = footer(totals, lumps, today, hist.get("first"))
     # this day, week, month and year only: any other page is one `--page` run
     first, first_all = first_tracked(totals), first_day(totals, lumps)
-    periods = all_periods(totals, lumps, today)
+    periods = all_periods(totals, lumps, today, hist)
     card["day"] = day_page(
         hist, totals, today, today, first, names, palette, periods, now.hour
     )
@@ -2035,7 +2278,7 @@ def report(hist, now, scope, names):
     if scope == "week":
         days = week_days(today)
         lines = [
-            f"Week of {pill(days[0])}  {footer(totals, lumps, today)['week_text']}"
+            f"Week of {pill(days[0])}  {footer(totals, lumps, today, hist.get('first'))['week_text']}"
         ]
         for d in days:
             lines.append(f"  {pill(d):<12} {fmt(totals.get(day_key(d), 0))}")
@@ -2047,7 +2290,7 @@ def report(hist, now, scope, names):
             lines.append(f"  {MONTHS[i]} {fmt(ms)}")
         return lines
     # all
-    foot = footer(totals, lumps, today)
+    foot = footer(totals, lumps, today, hist.get("first"))
     years = sorted(
         {int(k[:4]) for k in totals} | {int(k[:4]) for k in lumps} | {today.year}
     )
@@ -2093,14 +2336,15 @@ def audit_week_label(monday):
 
 
 def audit_rows(hist, days, names, total):
-    """One row per (label, hidden), largest first; then the no-detail row."""
+    """One row per (app, hidden), largest first; then the no-detail row."""
     by = {}
     for d in days:
         for key, ms in day_apps(hist, d).items():
             hidden = key in names.hidden
             name = names.label(key)
             row = by.setdefault(
-                (name, hidden), {"name": name, "keys": [], "ms": 0, "hidden": hidden}
+                (names.group(key), hidden),
+                {"name": name, "keys": [], "ms": 0, "hidden": hidden},
             )
             row["ms"] += ms
             if key not in row["keys"]:
@@ -2337,13 +2581,10 @@ def audit_all(hist, names, now):
     today = now.date()
     totals = daily_totals(hist, today)
     lumps = month_lumps(hist, today)
-    foot = footer(totals, lumps, today)
-    periods = all_periods(totals, lumps, today)
-    firsts = {
-        "day": first_tracked(totals),
-        "week": first_tracked(totals),
-        "month": first_day(totals, lumps),
-    }
+    foot = footer(totals, lumps, today, hist.get("first"))
+    periods = all_periods(totals, lumps, today, hist)
+    # M154: the averages count from the ledger's first day, as the card's
+    firsts = dict.fromkeys(("day", "week", "month"), periods["since"])
     averages = {}
     for kind in ("day", "week", "month"):
         mean, n = average(periods[kind], None)
@@ -2594,9 +2835,69 @@ def audit_report(ap, args, hist, now, names):
     )
 
 
+def take_live(hist, path):
+    """`--live`: today's records as the tracker holds them this minute (the
+    ledger's open run included), over history.json's, which is written only
+    when a run closes (M154). Cleaned as history's own; unreadable: none."""
+    if hist is None or not path:
+        return
+    try:
+        if path == "-":
+            raw = sys.stdin.readline()  # one line: the Service keeps stdin open
+        else:
+            with open(path, encoding="utf-8") as f:
+                raw = f.read()
+        doc = json.loads(raw)
+    except (OSError, UnicodeDecodeError, ValueError):
+        return
+    if isinstance(doc, dict):
+        first = hist.get("first", "")
+        live = sanitize({"days": doc.get("days")})["days"]
+        hist["days"].update({k: rec for k, rec in live.items() if k >= first})
+
+
+def ledger_figures(hist, now, names, spec):
+    """`ledger --page kind:key`: the Ledger page's numbers for one period,
+    every "ran" row (`worldpoint json ledger`)."""
+    today = now.date()
+    kind, _, key = spec.partition(":")
+    kind = kind or "day"
+    key = key or day_key(today)
+    days = period_day_keys(kind, key, today)
+    if days is None:
+        return {
+            "schema": 1,
+            "kind": kind,
+            "key": key,
+            "state": "error",
+            "note": f"Not a period: {spec}",
+        }
+    return ledger_view.figures(hist, days, kind, key, day_key(today), names, fmt,
+                               lambda k: short_date(parse_day(k), today))  # fmt: skip
+
+
+def period_day_keys(kind, key, today):
+    if kind in ("day", "week"):
+        d = parse_day(key)
+        if d is None:
+            return None
+        if kind == "day":
+            return [key]
+        return [day_key(monday_of(d) + datetime.timedelta(days=i)) for i in range(7)]
+    if kind == "month" and MONTH_KEY_RE.match(key) and 1 <= int(key[5:]) <= 12:
+        first_of = datetime.date(int(key[:4]), int(key[5:]), 1)
+        return [
+            day_key(first_of + datetime.timedelta(days=i))
+            for i in range(month_length(first_of))
+        ]
+    if kind == "year" and YEAR_KEY_RE.match(key):
+        return [day_key(d) for d in year_days(int(key), today)]
+    return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="screen_time.py", add_help=True)
-    ap.add_argument("verb", choices=["card", "report", "keys", "log", "apps"])
+    ap.add_argument("verb", choices=["card", "report", "keys", "log", "apps", "ledger"])
     ap.add_argument("scope", nargs="?", choices=["today", "week", "year", "all"])
     ap.add_argument("--history", default=DEFAULT_HISTORY)
     ap.add_argument("--names", default=DEFAULT_NAMES)
@@ -2613,6 +2914,8 @@ def main(argv=None):
     period.add_argument("--year", metavar="YYYY")
     ap.add_argument("--page", metavar="KIND:KEY",
                     help="card: one page, e.g. day:2026-10-05, week:2026-09-28, month:2026-09, year:2025")  # fmt: skip
+    ap.add_argument("--live", metavar="PATH",
+                    help="card, ledger: today's record as the tracker holds it now ('-': stdin)")  # fmt: skip
     ap.add_argument("--by-day", dest="by_day", action="store_true",
                     help="with --month or --year: every day and its apps")  # fmt: skip
     ap.add_argument("--unused-from", dest="unused_from", metavar="PATH",
@@ -2628,7 +2931,8 @@ def main(argv=None):
         except ValueError:
             now = local_now()
         try:
-            hist, state = load_history(args.history)
+            hist, state = load_history(args.history, now.date())
+            take_live(hist, args.live)
             if args.page is not None:
                 card = build_page(hist, state, now, load_names(args.names), args.page)
             else:
@@ -2643,10 +2947,11 @@ def main(argv=None):
         return 0
 
     now = parse_now(args.as_of)
-    hist, state = load_history(args.history)
+    hist, state = load_history(args.history, now.date())
     if state != "ok":
         print(MESSAGES[state])
         return 1
+    take_live(hist, args.live)
     names = Names(*load_names(args.names), stored_keys(hist))
     if args.verb == "report":
         names.ignored = ignored_apps(args.names)
@@ -2656,6 +2961,12 @@ def main(argv=None):
     elif args.verb == "apps":
         doc = apps_doc(hist, now.date(), ignored_apps(args.names), names)
         lines = [json.dumps(doc, ensure_ascii=False)]
+    elif args.verb == "ledger":
+        lines = [
+            json.dumps(
+                ledger_figures(hist, now, names, args.page or ""), ensure_ascii=False
+            )
+        ]
     elif args.verb == "keys":
         lines = keys_table(hist, now, max(1, args.days), names)
     else:

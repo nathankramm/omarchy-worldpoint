@@ -104,7 +104,7 @@ function isIgnoredApp(name, ignoredList) {
 }
 
 // The engine's card schema this plugin paints (python/screen_time.py SCHEMA).
-var CARD_SCHEMA = 11
+var CARD_SCHEMA = 13
 
 // One engine run's stdout -> the card to show. Only a JSON object on the last
 // line, with this schema, a state and a today object, is a card; anything
@@ -370,7 +370,7 @@ function copyDay(prev) {
 // wrote, which is schema 1's. A tracker never writes a file it can't keep
 // whole: a newer schema, or top-level keys it doesn't declare (its
 // JsonAdapter would drop them). New top-level data belongs in `ext`.
-var HISTORY_SCHEMA = 1
+var HISTORY_SCHEMA = 2
 var HISTORY_KEYS = ["schema", "days", "months", "years", "ext"]
 
 // The parsed top level of history.json's text, or null.
@@ -406,9 +406,15 @@ function historyWriteBlock(doc) {
   return ""
 }
 
-// Schema `from` -> HISTORY_SCHEMA, one pure step per version. Empty today:
+// Schema `from` -> HISTORY_SCHEMA, one pure step per version.
 // schema 0 (agx 1.6.2, Kanso 0.9) is schema 1's format.
-var HISTORY_MIGRATIONS = {}
+// Schema 2 (M154) only adds a day's optional `ledger` block, so a schema 1
+// file is schema 2's as it is.
+var HISTORY_MIGRATIONS = {
+  1: function (doc) {
+    return doc
+  },
+}
 function migrateHistory(doc, from) {
   var v = Math.max(0, Number(from) || 0)
   var out = doc
@@ -521,6 +527,251 @@ function confirmArchived(days, keys) {
   return changed ? out : days
 }
 
+// ---- the ledger's tick (M154) ------------------------------------------
+// What the tracker has in front this moment: today's apps and the open
+// bucket's time so far (a copy; nothing mutated).
+function frontNow(today, activeApp, activeStart, now) {
+  var out = Object.assign({}, (today && today.apps) || {})
+  if (activeApp && activeStart > 0 && now > activeStart)
+    out[activeApp] = (Number(out[activeApp]) || 0) + (now - activeStart)
+  return out
+}
+
+// Each app's time in front since the last tick, in ms. A time that went
+// down (a new day, a restart) counts from zero.
+function frontDeltas(prev, cur) {
+  var out = {}
+  for (var k in cur) {
+    if (!Object.prototype.hasOwnProperty.call(cur, k) || k === "__proto__")
+      continue
+    var c = Number(cur[k]) || 0
+    var p = Number((prev || {})[k]) || 0
+    var d = c >= p ? c - p : c
+    if (d > 0) out[k] = Math.round(d)
+  }
+  return out
+}
+
+// Milliseconds to half a second past the next wall-clock minute: the
+// ledger's tick runs once a minute, just after it turns.
+function msToNextMinute(now) {
+  return 60000 - (now % 60000) + 500
+}
+
+// {player: since} for the players playing now: one already playing keeps
+// its `since`; a new one starts now. `players`: [{key, playing}].
+// The apps with a window open (M162): every window's app id, on any
+// workspace, shown or not, as the tracker keys it, one key per app, added to
+// the ones already seen this minute. Left out: no id, the screensaver, a
+// portal, an ignored app, and a Steam game's raw id (only the engine can name
+// it: steamWindows hands it over, M165).
+function openKeys(appIds, ignored, seen) {
+  // no prototype: a window whose id is "__proto__" is only a name
+  var keys = Object.create(null)
+  var i
+  for (i = 0; seen && i < seen.length; i++) keys[seen[i]] = true
+  for (i = 0; appIds && i < appIds.length; i++) {
+    var id = appIds[i] ? String(appIds[i]) : ""
+    var low = id.toLowerCase()
+    if (!id || low === "org.omarchy.screensaver") continue
+    if (low.indexOf("xdg-desktop-portal") === 0) continue
+    if (low.indexOf("steam_app_") === 0) continue
+    if (isIgnoredApp(id, ignored || [])) continue
+    var key = canonicalApp(id)
+    if (key && !isIgnoredApp(key, ignored || [])) keys[key] = true
+  }
+  return Object.keys(keys).sort()
+}
+
+// A Steam game's windows (M165), every one the compositor lists: [class,
+// title] pairs, added to the ones already seen this minute, one per pair. The
+// tick names each as the game in front is named (its manifest's title, else
+// its window's), so a game is open whenever it has a window, not only in
+// front. A raw id that is ignored is left out here; the name, by the tick.
+// `windows`: [{appId, title}].
+function steamWindows(windows, ignored, seen) {
+  var out = []
+  var have = Object.create(null)
+  var i
+  function add(cls, title) {
+    var id = cls + "\n" + title
+    if (have[id]) return
+    have[id] = true
+    out.push([cls, title])
+  }
+  for (i = 0; seen && i < seen.length; i++) add(seen[i][0], seen[i][1])
+  for (i = 0; windows && i < windows.length; i++) {
+    var w = windows[i]
+    var cls = w && w.appId ? String(w.appId) : ""
+    if (cls.toLowerCase().indexOf("steam_app_") !== 0) continue
+    if (isIgnoredApp(cls, ignored || [])) continue
+    add(cls, w.title ? String(w.title) : "")
+  }
+  return out.sort()
+}
+
+// A Quickshell object model's items (its `values`), or a plain list's (the
+// tests' fake window list): never undefined.
+function modelValues(model) {
+  if (!model) return []
+  if (Array.isArray(model)) return model
+  var values = model.values
+  return values && typeof values.length === "number" ? values : []
+}
+
+function playingNow(prev, players, now) {
+  var out = {}
+  for (var i = 0; i < players.length; i++) {
+    var p = players[i]
+    if (!p || !p.playing || !p.key) continue
+    out[p.key] = prev && prev[p.key] > 0 ? prev[p.key] : now
+  }
+  return out
+}
+
+// The days as history.json gets them: the ledger's records over the
+// tracker's (history = ledger, M154). While the ledger runs, today is the
+// ledger's or, until its first record, an empty day; before it ever ran,
+// the tracker's.
+function withLedger(days, today, todayKey, records, running) {
+  var out = Object.assign({}, days)
+  out[todayKey] = running ? Object.assign(newDay(), dayExtras(today)) : today
+  for (var k in records || {}) {
+    if (Object.prototype.hasOwnProperty.call(records, k) && isDayKey(k))
+      out[k] = Object.assign(dayExtras(out[k]), records[k])
+  }
+  return out
+}
+
+// A day's fields the ledger does not own (a newer version's, a user's):
+// kept through every save, as the tracker always kept them.
+var LEDGER_OWNS = { total: true, apps: true, hours: true, ledger: true }
+function dayExtras(day) {
+  var out = {}
+  if (!isPlainObject(day)) return out
+  for (var f in day) {
+    if (Object.prototype.hasOwnProperty.call(day, f) && !LEDGER_OWNS[f])
+      out[f] = day[f]
+  }
+  return out
+}
+
+// The records worth keeping in memory: today's and the two days before.
+function keepRecords(records, fresh, todayKey) {
+  var out = {}
+  var floor = prevKey(prevKey(todayKey))
+  var all = [records || {}, fresh || {}]
+  for (var i = 0; i < all.length; i++) {
+    for (var k in all[i]) {
+      if (!Object.prototype.hasOwnProperty.call(all[i], k)) continue
+      if (isDayKey(k) && k >= floor && isPlainObject(all[i][k]))
+        out[k] = all[i][k]
+    }
+  }
+  return out
+}
+
+// A record for a day before those kept in memory goes into the days at
+// once (M180): an update's or a rebuild's re-derived day is handed back
+// once, whatever its date, and keepRecords would drop it before any save.
+// Only a day the history holds: one that went to the archive stays there.
+// The same object back when there is none.
+function takeOlder(days, fresh, todayKey) {
+  var floor = prevKey(prevKey(todayKey))
+  var out = null
+  for (var k in fresh || {}) {
+    if (!Object.prototype.hasOwnProperty.call(fresh, k)) continue
+    if (!isDayKey(k) || k >= floor || !isPlainObject(fresh[k])) continue
+    if (!isPlainObject(days) || !isPlainObject(days[k])) continue
+    if (out === null) out = Object.assign({}, days)
+    out[k] = Object.assign(dayExtras(out[k]), fresh[k])
+  }
+  return out === null ? days : out
+}
+
+// M155: Time starts fresh at the ledger's first day. python/fresh_start.py
+// runs at the tracker's start, before history.json loads, sets aside every
+// day before that day in before-ledger/ and answers which ones it holds
+// now. The tracker lets go of exactly those, and takes the first day's
+// record made again from the ledger alone. An answer that is not ok (or
+// none at all) changes nothing: the engine hides those days anyway.
+var FRESH_NOTICE =
+  "Time from before this version could not be set aside; it stays hidden."
+
+function parseFreshStart(text) {
+  var doc = null
+  try {
+    doc = JSON.parse(String(text || "").trim())
+  } catch (e) {
+    doc = null
+  }
+  if (!isPlainObject(doc) || doc.schema !== 1)
+    return { ok: false, notice: FRESH_NOTICE }
+  return doc
+}
+
+function freshStart(days, months, years, move) {
+  var out = { days: days, months: months, years: years, changed: false }
+  if (!isPlainObject(move) || move.ok !== true) return out
+  var gone = listOf(move.drop)
+  var records = isPlainObject(move.records) ? move.records : {}
+  var nd = Object.assign({}, isPlainObject(days) ? days : {})
+  for (var i = 0; i < gone.length; i++) {
+    if (Object.prototype.hasOwnProperty.call(nd, gone[i])) {
+      delete nd[gone[i]]
+      out.changed = true
+    }
+  }
+  for (var k in records) {
+    if (!Object.prototype.hasOwnProperty.call(records, k)) continue
+    if (isDayKey(k) && isPlainObject(records[k])) {
+      nd[k] = Object.assign(dayExtras(nd[k]), records[k])
+      out.changed = true
+    }
+  }
+  out.days = out.changed ? nd : days
+  out.months = withoutKeys(months, listOf(move.drop_months))
+  out.years = yearsWithout(years, listOf(move.drop_years))
+  if (out.months !== months || out.years !== years) out.changed = true
+  return out
+}
+
+function listOf(v) {
+  return Array.isArray(v)
+    ? v.filter(function (k) {
+        return typeof k === "string"
+      })
+    : []
+}
+
+// The same object when nothing goes, so a load with nothing to drop
+// changes nothing.
+function withoutKeys(obj, keys) {
+  if (!isPlainObject(obj)) return obj
+  var out = null
+  for (var i = 0; i < keys.length; i++) {
+    if (!Object.prototype.hasOwnProperty.call(obj, keys[i])) continue
+    if (out === null) out = Object.assign({}, obj)
+    delete out[keys[i]]
+  }
+  return out === null ? obj : out
+}
+
+// history.json's `years`: {year: {day: ms}}.
+function yearsWithout(years, dayKeys) {
+  if (!isPlainObject(years)) return years
+  var out = null
+  for (var y in years) {
+    if (!Object.prototype.hasOwnProperty.call(years, y)) continue
+    var inner = withoutKeys(years[y], dayKeys)
+    if (inner === years[y]) continue
+    if (out === null) out = Object.assign({}, years)
+    if (Object.keys(inner).length === 0) delete out[y]
+    else out[y] = inner
+  }
+  return out === null ? years : out
+}
+
 // Node-style exports only so `node --test` can drive these pure functions;
 // QML's JS engine never defines `module`, so this guard is inert there.
 if (typeof module !== "undefined" && module && module.exports) {
@@ -555,5 +806,18 @@ if (typeof module !== "undefined" && module && module.exports) {
     parseArchived: parseArchived,
     confirmArchived: confirmArchived,
     sanitizeYears: sanitizeYears,
+    frontNow: frontNow,
+    frontDeltas: frontDeltas,
+    msToNextMinute: msToNextMinute,
+    playingNow: playingNow,
+    openKeys: openKeys,
+    steamWindows: steamWindows,
+    modelValues: modelValues,
+    withLedger: withLedger,
+    keepRecords: keepRecords,
+    takeOlder: takeOlder,
+    FRESH_NOTICE: FRESH_NOTICE,
+    parseFreshStart: parseFreshStart,
+    freshStart: freshStart,
   }
 }

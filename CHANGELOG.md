@@ -4,6 +4,238 @@ What changes for the user, newest first: one `## <version>` entry per
 release. The top entry must be `manifest.json`'s `version`, or
 `tools/release.sh` refuses the release.
 
+## 1.0.0
+
+**Worldpoint 1.0: screen time and disk space in one bar icon and one card.**
+
+Nothing on the card and nothing recorded changes from 0.9.13. 1.0 is the
+first release meant for everyone, after daily use as 0.9 on one laptop.
+
+- **Time.** Active time per app by day, week, month and year. Active is
+  you and what is playing; nothing else is added to it.
+- **The Ledger.** What every awake minute went to: you, a player, an
+  agent, a busy program, or Idle. Agents and busy programs are the laptop
+  on its own, and are shown there only.
+- **Space.** Free space with its levels, forecast and notifications, what
+  uses the disk, and what is safe to clean. Exact sizes on btrfs after a
+  one-time setup.
+- **Unused apps.** The apps you never open that still take space.
+- **Ask.** 46 rows: questions and jobs for your AI, eight of them
+  Worldpoint's own to do. A job changes nothing before your yes.
+- **Known limits**, each in the README: Busy is seen mostly by the data a
+  program moves, so a build of many short commands can read Idle; a chat
+  in Claude's desktop app counts as Claude Code; an agent with no store to
+  watch counts as busy, not as an agent; a day recorded by a build older
+  than 1.0 can have one minute with no label.
+- **Updating from 0.9.x.** Update and **restart the shell** (`omarchy
+  restart shell`).
+  - **From 0.9.6 or newer:** your history, names and settings stay as they
+    are.
+  - **From 0.9.5 or older** (0.9.4 was the last public release): Time
+    starts fresh, once. Time counted the old way is moved into
+    `before-ledger/` in Worldpoint's folder and is never shown again; the
+    first day reads "ledger from" and the time of the update. Your disk
+    history, names and settings stay.
+- **Worldpoint replaces the two older plugins**, Screen Time and Disk
+  Space, and can bring Disk Space's history over.
+
+## 0.9.13
+
+**Every past day takes the new Busy line, not only the last three.**
+
+- **Older days were left out of 0.9.12's recount.** 0.9.12 said every
+  recorded day would be counted again by the new Busy line. Only today and
+  the two days before were: a day further back kept its old Busy and Idle
+  minutes on the card. Now every recorded day is counted, whatever its
+  date, and Worldpoint keeps at it until each one is saved. On the laptop
+  it was measured on, two days change at this update: 21 minutes in all
+  go from Busy to Idle (10 and 11). With the 25 that 0.9.12 did move, that
+  is the 46 of 747 it promised. Active does not change on any day.
+  **Restart the shell after this update** (`omarchy restart shell`): the
+  older days are saved from the restart on.
+- **`worldpoint ledger rebuild` reaches older days too.** A day more than
+  two back that was rebuilt never reached the card. It does now.
+
+## 0.9.12
+
+**Busy is measured, and a restart or a reboot reads as what happened.**
+
+*Corrected in 0.9.13: the recount below reached only today and the two
+days before. Older days kept their old Busy minutes until 0.9.13.*
+
+- **"Busy" now means more.** A program was busy in a minute when it moved
+  64 MiB. Measured over three real nights with nobody at the laptop, a
+  browser left open moved up to 334 MiB in a minute, so quiet nights
+  showed a few minutes of work. The line is now 400 MiB; the processor
+  line stays at 20 seconds. **Past days change at the update:** every
+  recorded day is counted again once by the new number, and some Busy
+  minutes become Idle: on the five days measured, 46 of 747 (about 6 %),
+  between 2 and 12 a day. Your own time, Active, does not change on any
+  day.
+- **Recording never stops.** A damaged file from the last stop could stop
+  Worldpoint recording until the next restart. Now it is set aside, those
+  few minutes read Not recorded, and recording carries on.
+- **A reboot no longer reads as sleep.** After a stop and a reboot, the
+  minutes before the laptop went down could read "asleep or off" though
+  it was in use. Now they keep what was seen, and only the time the laptop
+  was really down reads asleep or off. Days already recorded stay as they
+  are.
+- **Nobody there, nothing counted.** After a crash or a reboot the first
+  minute could count for the app in front with nobody at the laptop. It
+  now counts only once there is input.
+
+## 0.9.11
+
+**An update or a restart no longer costs minutes.**
+
+- **Nothing is lost when the shell restarts.** Until now a restart (an
+  update restarts the shell) lost what Worldpoint had seen but not yet
+  written, up to the last 20 minutes, and the Ledger showed them as Not
+  recorded. Now the shell hands what it holds to the next one as it
+  stops, and the Ledger carries on without a gap. A crash, a kill or a
+  power cut still reads Not recorded, never a guess.
+- The first restart after this update still loses those minutes, because
+  the version that stops is the old one. From then on none.
+- **"Agent" reads "Coding agent"**: the window Omarchy opens for your
+  default coding agent now says what it is. The agent's own work stays on
+  its own row (Claude Code, Codex and the others).
+
+## 0.9.10
+
+**One app is one row, and Delete my history and Restore are on.**
+
+- **Every app shows once.** Chrome's window, the background service that
+  keeps it busy and its player were up to three rows, "Chrome" and "Google
+  Chrome" among them. Now every page shows one row per app, with all its
+  time: the Day, Week, Month and Year pages, the Ledger, App pages and
+  Ask's answers. Two different apps that share a name stay two rows, and
+  a program that is no app keeps its own.
+- **A rename names the whole app**, whichever of its names you renamed.
+- **A background service is named, never shown raw**: one Claude ran
+  under read as "claude\x2ddesktop", and now reads as Claude.
+- **Delete my history** (Ask › Worldpoint): asks once, then moves
+  everything Worldpoint recorded to the Trash, the Ledger and the time
+  counted before it included. Your names, protected folders and kept apps
+  stay.
+- **Restore my history from a backup** (Ask › Worldpoint): pick a backup
+  from your Backups folder. What Worldpoint holds now is kept beside it,
+  never deleted.
+- Both need the shell restarted once after this update: until then the
+  card says so.
+
+## 0.9.9
+
+**Ask after the new rule, and a Ledger that fits.**
+
+- **New in Ask: How much did my agents work?** For a day, week, month or
+  year: each agent's worked time and the busy time of the programs it
+  started, while nobody was using the laptop.
+- **Every Ask answer about your time follows 0.9.8's rule.** Six still
+  described the old one (the window in front with the screen on, time away
+  from the keyboard included); now each says the one rule, word for word.
+- **"What did I leave open?"** and **"What was open?"** are answered by
+  What ran at the same time.
+- **The Ledger never cuts an app's name to fit what it did**: a long name
+  keeps its line, and its times go on the line under it.
+- **The Ledger lists as many apps as the card has room for** before "and
+  N more", instead of a fixed number.
+
+## 0.9.8
+
+**Active is the time you were at the laptop.**
+
+- **Active counts only you**: the minutes you used the keyboard, mouse or
+  touchpad, and the minutes something was playing (a film or music). An AI
+  agent working or a program keeping the laptop busy while nobody was there
+  no longer counts: the big figure, the hour chart, the apps' rows, the
+  averages, all-time, the bar's hover and an app's page all leave it out.
+- **The Ledger keeps every minute.** Its lines are now Active (by you,
+  playing), **On its own** (agents, busy), Idle and the rest, adding up to
+  the time the laptop was awake. An agent's time is still on its row there,
+  as "worked" and "busy".
+- **Earlier days are counted again** by this rule at the first start after
+  the update: their Active falls to the minutes that were you. Nothing
+  recorded is lost.
+- **A Steam game is open whenever it has a window**, not only while in
+  front, under the same name.
+- **The Ledger's list is called "Every app"**: it holds every app that was
+  open or at work.
+
+## 0.9.7
+
+**The Ledger shows every app that was open**, and the numbers add up.
+
+- **Every app that was open or active** in a period is on the Ledger, each
+  with what it did and that thing's own time: open (a window open, on any
+  workspace), used (its time on the card), worked, busy and played. "In
+  front" is gone from the page. The minutes with no window in front read
+  Desktop. Open windows are recorded from this version on: an older day
+  says so instead of showing any.
+- **Every list adds up to its total.** The rows of a Day, Week, Month or
+  Year page add up to the time above them, to the minute, and so do the
+  Ledger's lines (Active and its parts, Idle and the rest).
+- **Day · Week · Month · Year on the Ledger and on an app's page.** One
+  period for the whole Time card: choosing one there changes the card
+  underneath too, and Back lands on it. An app's page shows today, this
+  week, this month or this year, with what the app did.
+- **Every daily average starts on the same date.** The Year page's line
+  now waits for the Day page's three whole days, and says the same date.
+- **Is Worldpoint working?** now says when an AI keeps more history than
+  Worldpoint looks at each minute, so some of its work may read Idle.
+- **Antigravity's `agy`** is known by name (not yet counted as an agent).
+- **A restart's last minutes read Not recorded**, never guessed; the
+  README says how many (up to 20).
+
+## 0.9.6
+
+**Time starts fresh.** Active is counted by the rule from the day you
+install or update to 0.9.6, and from then on only by the rule.
+
+- **Time from before this version** was counted the old way (a window in
+  front with the screen on). It is moved once into `before-ledger/` in
+  Worldpoint's folder, with a note saying what it is, and is never shown,
+  counted or averaged again. Delete my history removes it; Back up takes
+  it with the rest.
+- **The first day says when it began:** "ledger from 3:29 PM" on its Day
+  page and its Ledger, in place of "counted before the ledger began". It
+  counts only the ledger's minutes, and the all-time line counts from it.
+- **Bringing your history over** brings Disk Space's history and Screen
+  Time's names, no longer Screen Time's hours; `import --fill` is gone.
+
+## 0.9.5
+
+The number is now **Active**, and it is true: every minute your laptop is
+awake goes to exactly one thing, and a minute nobody was there no longer
+counts as screen time because a window happened to be in front.
+
+- **The rule.** If you used the keyboard, mouse or touchpad in the last 5
+  minutes, the minute goes to the app on screen. If not, to what was
+  playing audio or video; then to an agent that was working; then to a
+  program keeping the laptop busy. Otherwise it is Idle, and Idle is not
+  counted. Stay Awake no longer adds time on its own.
+- **The Ledger.** Every detail page has "Ledger ›": the period's awake
+  time, Active and what it went to (by you, playing, agents, busy), Idle,
+  and everything that ran, with how long and what it did. An app's page
+  says how long it ran in all this week beside its Active time.
+- **Days before the ledger** keep the time they were counted with, are
+  marked "counted before the ledger began", and are left out of every
+  average. The day you update is counted the old way until the minute the
+  ledger starts.
+- **Pause my screen time**, a new row on Ask: the count stops until you
+  resume it, and the card says it is paused.
+- **Three new rows on Ask:** What was my laptop doing?, What ran at the
+  same time? and What kept my laptop busy? Why is my screen time so high?,
+  When am I on my computer?, How does Worldpoint work? and What does
+  Worldpoint know about me? now speak of the rule and the Ledger. Is
+  Worldpoint working? checks the Ledger too, and Save my time as a
+  spreadsheet saves the Ledger's runs as a second sheet.
+- **Privacy.** The Ledger holds what each stretch of minutes went to, the
+  apps, players and agents by name, and the busiest programs by name with
+  their processor time and bytes; never window titles, what was playing,
+  web addresses, file paths, command lines or what is in an agent's files.
+  It stays on your machine with the rest of your history. README lists
+  every folder and file Worldpoint looks at.
+
 ## 0.9.4
 
 Three small things on the card. Nothing recorded changes.

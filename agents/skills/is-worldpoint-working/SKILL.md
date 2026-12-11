@@ -33,13 +33,19 @@ a file, what this prints:
 verdict in a sentence, and a `note` on how often it writes. `screen_time`
 has `days`, how many days are recorded, `first_day_text` and
 `last_written_text`. `disk` has `samples`, `last_sample_text`,
-`last_scan_text` and `exact_sizes`. `problem_report` is a few lines made to
-be sent to whoever helps: versions, verdicts and times.
+`last_scan_text` and `exact_sizes`. `ledger` is the ledger's own check of
+its last days: `is`, its verdict in a sentence; `days_checked`; the five
+`invariants` it checks, in words; and `fails`, each with `day_text`, the
+`invariant` number and `what` failed; and `notices`, sentences to say word
+for word (an AI whose history is too big to look at whole each minute). `problem_report` is a few lines made
+to be sent to whoever helps: versions, verdicts and times.
 
 ## Its own rules
 
-1. **The verdict is Worldpoint's.** Give each half's `is` as it is. Do not
-   decide from the times yourself whether something is late.
+1. **The verdict is Worldpoint's.** Give each half's `is` as it is, and
+   the ledger's. Do not decide from the times yourself whether something
+   is late. A ledger day that does not hold: its `day_text` and `what`,
+   word for word.
 2. **Quiet is not broken.** Say each `note`: screen time is written only
    when something changed, and a sample is due only while the computer is
    awake.
@@ -56,5 +62,5 @@ be sent to whoever helps: versions, verdicts and times.
 
 ## Answer
 
-Each half: its verdict, then how fresh it is. Then what to try, if a half
-is not recording. Then the problem report in one block.
+Each half: its verdict, then how fresh it is. Then the ledger's verdict,
+any day it does not hold, and each of its `notices`. Then what to try, if a half is not recording. Then the problem report in one block.

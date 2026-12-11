@@ -46,6 +46,19 @@ Item {
     // links, and the page a click on a row's name asks for
     property var appLinks: null
     signal appRequested(string pageId)
+    // M154: "Ledger ›" on every detail page asks the owner for the Ledger
+    // page of the period shown on that tab
+    signal ledgerRequested(string page)
+    // a tab's page as shown: the engine card's, or the past one paged to
+    function pageView(page) {
+        if (page === "today")
+            return hc.dayPage;
+        if (page === "week")
+            return hc.weekPage;
+        if (page === "month")
+            return hc.monthPage;
+        return page === "year" ? hc.yearPage : null;
+    }
 
     readonly property var tnum: ({
             "tnum": 1
@@ -445,22 +458,42 @@ Item {
 
     // A page's line under the hero, in the engine's words (TD5: neutral colours):
     // the comparison with the all-time average, bold, or muted and regular while
-    // there is not yet enough history for one ("average starts …", TD38). TD41: the
-    // line is only the comparison; "avg" always means the all-time average.
-    component PageLine: Text {
+    // there is not yet enough history for one ("average starts …", TD38) or on
+    // the ledger's first day, which says from when ("ledger from 3:29 PM",
+    // M155). TD41: the line is only
+    // the comparison; "avg" always means the all-time average. "Ledger ›" at
+    // its right end (M154), the glance's "Details ›" pattern: the comparison
+    // is cut short first.
+    component PageLine: Item {
         id: pageLine
         property var line: null
-        readonly property bool warming: pageLine.line !== null && pageLine.line.state === "baseline"
+        property string pageName: ""
+        readonly property bool warming: pageLine.line !== null && (pageLine.line.state === "baseline" || pageLine.line.state === "first")
         width: parent ? parent.width : hc.cardWidth
         height: Math.ceil(bodyMetrics.height)
-        textFormat: Text.PlainText
-        text: pageLine.line ? pageLine.line.text : ""
-        color: pageLine.warming ? hc.muted : hc.foreground
-        font.family: hc.fontFamily
-        font.pixelSize: Style.font.body
-        font.bold: !pageLine.warming
-        font.features: hc.tnum
-        elide: Text.ElideRight
+
+        Text {
+            width: ledgerLink.x - hc.sideGap
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: pageLine.line ? pageLine.line.text : ""
+            color: pageLine.warming ? hc.muted : hc.foreground
+            font.family: hc.fontFamily
+            font.pixelSize: Style.font.body
+            font.bold: !pageLine.warming
+            font.features: hc.tnum
+            elide: Text.ElideRight
+        }
+
+        Link {
+            id: ledgerLink
+            objectName: "rightSide"
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            visible: hc.live && hc.pageView(pageLine.pageName) !== null && hc.pageView(pageLine.pageName).ledger !== undefined
+            text: visible ? hc.pageView(pageLine.pageName).ledger.link_text : ""
+            onActivated: hc.ledgerRequested(pageLine.pageName)
+        }
     }
 
     // A chart's dashed line at the all-time average (TD38), the engine's y times
@@ -676,6 +709,7 @@ Item {
 
         PageLine {
             line: periodPage.view ? periodPage.view.line : null
+            pageName: periodPage.pageName
         }
 
         PeriodPlot {
@@ -781,6 +815,7 @@ Item {
         // ---- the day against the all-time average day (TD38)
         PageLine {
             line: hc.dayPage ? hc.dayPage.line : null
+            pageName: "today"
         }
 
         // ---- the day by hour (TD42): 24 bars, 12 AM to 12 AM, in the shared bar plot

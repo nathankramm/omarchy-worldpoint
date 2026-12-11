@@ -5,7 +5,7 @@
 // paints: every request and every close bumps `seq`, and a run whose seq is
 // not the latest is dropped when it ends.
 
-var PAGE_SCHEMA = 11
+var PAGE_SCHEMA = 13
 
 // the card's page names; "today" is the Day page
 var PAGES = ["today", "week", "month", "year"]

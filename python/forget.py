@@ -10,7 +10,8 @@ the Trash with `gio trash`: never a hard delete, so it can be put back until
 the Trash is emptied, and no copy is left behind (a backup would defeat a
 privacy delete).
 
-What goes: the screen time history and its archive, the disk's samples,
+What goes: the screen time history and its archive, the time set aside
+before the ledger began (before-ledger/, M155), the disk's samples,
 scans, ledgers and cleanup receipts, what was worked out from them (unused
 apps, the apps join, cache sizes), every saved report and task figure, and
 the import's backups, which are copies of the same history. What stays: the
@@ -24,10 +25,12 @@ Rules:
 - One writer. The tracker holds its days in memory and writes history.json
   again: unless it has let them go first, the history would come back. So
   `apply` refuses unless WORLDPOINT_TRACKER_QUIET=1 says the tracker is not
-  writing. Nothing sets that yet: the tracker's part is a change to the
-  recorder, held until the side-by-side week is over. The Space files move
-  under the Space engine's own lock, so no tick lands between them.
-- Under WORLDPOINT_TESTING=1 it never touches the real folders.
+  writing; the tracker sets it on the one run it starts after letting go,
+  and starts again from what is left (qml/TimeService.qml, M173). The Space
+  files move under the Space engine's own lock, so no tick lands between
+  them.
+- Under WORLDPOINT_TESTING=1 it never touches the real folders, either of
+  the two (backup.under_test_on_real_folders, M173).
 
 Exit 0, 1 when a move failed, 3 when it refuses.
 """
@@ -41,6 +44,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 # written under it (Disk Space D39)
 sys.dont_write_bytecode = True
 
+import backup
 import disk_space as space
 import screen_time as clock
 
@@ -49,8 +53,8 @@ KEEP = ("names.json", "protect.json", "kept.json")
 # the Space engine's lock file: held while its files move
 LOCK = ".lock"
 NOT_YET = (
-    "Delete my history is not available yet: Worldpoint's tracker would write the "
-    "history back. Nothing was moved."
+    "Delete my history from the card: Worldpoint's tracker has to let go of your "
+    "history first. Nothing was moved."
 )
 QUIET = "WORLDPOINT_TRACKER_QUIET"
 
@@ -77,8 +81,8 @@ def listing():
 
 def refuses():
     """Why apply may not run now; "" when it may."""
-    if space.refuses_real_state():
-        return "a test never touches the real folders"
+    if backup.under_test_on_real_folders():
+        return "A test never touches the real folders. Nothing was moved."
     if os.environ.get(QUIET) != "1":
         return NOT_YET
     return ""

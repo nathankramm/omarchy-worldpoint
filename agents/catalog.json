@@ -92,6 +92,7 @@
    "shown": true,
    "figures": [
     "counting",
+    "ledger day",
     "day",
     "week",
     "averages"
@@ -148,10 +149,75 @@
    "start": "figures"
   },
   {
+   "id": "what-was-my-laptop-doing",
+   "row": "What was my laptop doing?",
+   "tab": "screen-time",
+   "order": 8,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "ledger day",
+    "ledger-hours",
+    "ledger week"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "what-ran-at-the-same-time",
+   "row": "What ran at the same time?",
+   "tab": "screen-time",
+   "order": 9,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "ledger day",
+    "ledger week",
+    "ledger month"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "what-kept-my-laptop-busy",
+   "row": "What kept my laptop busy?",
+   "tab": "screen-time",
+   "order": 10,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "busy day",
+    "busy week",
+    "busy month"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
+   "id": "how-much-did-my-agents-work",
+   "row": "How much did my agents work?",
+   "tab": "screen-time",
+   "order": 11,
+   "kind": "read",
+   "ai": true,
+   "shown": true,
+   "figures": [
+    "ledger day",
+    "ledger week",
+    "ledger month",
+    "ledger year"
+   ],
+   "needs": [],
+   "start": "figures"
+  },
+  {
    "id": "rename-or-hide-an-app",
    "row": "Rename or hide an app",
    "tab": "screen-time",
-   "order": 8,
+   "order": 12,
    "kind": "act",
    "ai": true,
    "shown": true,
@@ -166,7 +232,7 @@
    "id": "save-my-time-as-a-spreadsheet",
    "row": "Save my time as a spreadsheet",
    "tab": "screen-time",
-   "order": 9,
+   "order": 13,
    "kind": "act",
    "ai": false,
    "shown": true,
@@ -583,10 +649,24 @@
    "yes": "Turn off"
   },
   {
+   "id": "pause-my-screen-time",
+   "row": "Pause my screen time",
+   "tab": "worldpoint",
+   "order": 8,
+   "kind": "act",
+   "ai": false,
+   "shown": true,
+   "figures": [],
+   "needs": [],
+   "start": "confirm",
+   "question": "Pause screen time, or start it if paused?",
+   "yes": "Go"
+  },
+  {
    "id": "back-up-my-history",
    "row": "Back up my history",
    "tab": "worldpoint",
-   "order": 8,
+   "order": 9,
    "kind": "act",
    "ai": true,
    "shown": true,
@@ -601,36 +681,33 @@
    "id": "restore-my-history-from-a-backup",
    "row": "Restore my history from a backup",
    "tab": "worldpoint",
-   "order": 9,
+   "order": 10,
    "kind": "act",
-   "ai": true,
-   "shown": false,
+   "ai": false,
+   "shown": true,
    "figures": [],
-   "needs": [
-    "the tracker letting go of its days when told: restoring writes its files, so it is held until the side-by-side week is over"
-   ]
+   "needs": [],
+   "start": "page:restore"
   },
   {
    "id": "delete-my-history",
    "row": "Delete my history",
    "tab": "worldpoint",
-   "order": 10,
+   "order": 11,
    "kind": "act",
    "ai": false,
-   "shown": false,
+   "shown": true,
    "figures": [],
-   "needs": [
-    "the tracker letting go of its days when told: a change to the recorder, held until the side-by-side week is over"
-   ],
+   "needs": [],
    "start": "confirm",
-   "question": "Delete my history? Moves it to the Trash.",
+   "question": "Move your whole history to the Trash?",
    "yes": "Delete"
   },
   {
    "id": "remove-worldpoint-completely",
    "row": "Remove Worldpoint completely",
    "tab": "worldpoint",
-   "order": 11,
+   "order": 12,
    "kind": "act",
    "ai": true,
    "shown": true,

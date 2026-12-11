@@ -53,6 +53,7 @@ sys.dont_write_bytecode = True
 import catalog
 import disk_space as space
 import measure
+import minutes
 import screen_time as clock
 import units
 
@@ -110,7 +111,7 @@ def hours(kind, key, today, history=None):
     days = period_days(kind, key, today)
     if days is None:
         return None
-    hist, _ = clock.load_history(history or clock.DEFAULT_HISTORY)
+    hist, _ = clock.load_history(history or clock.DEFAULT_HISTORY, today)
     recorded = (hist or {}).get("days", {})
     totals, with_hours, without, by_day = [0] * 24, 0, 0, []
     for day in days:
@@ -465,22 +466,22 @@ def averages(card):
 
 LONG_DAY_MS = 23 * 3_600_000
 LONG_DAYS_LISTED = 10
-COUNTS = (
-    "The time an app's window was in front while the screen was on. It does not need "
-    "you to be typing or at the keyboard."
-)
+# M154: the rule, Worldpoint's own words, the README's paragraph
+COUNTS = minutes.RULE_TEXT
 PAUSES = (
-    "Only the lock screen and the screensaver pause the count. Work an AI does on its "
-    "own in a window that is in front is counted too."
+    "The lock screen, the screensaver and Pause stop the count. A minute with no "
+    "keyboard, mouse or touchpad for 5 minutes and nothing playing is not counted: it "
+    "goes to an agent working or a program keeping the laptop busy (on its own, kept "
+    "in the Ledger), or else it is Idle."
 )
 AWAKE_ON = (
-    "Stay Awake is on, since {since}. While it is on, Omarchy starts neither the "
-    "screensaver nor the lock by itself, so the count runs on while you are away, "
-    "unless you lock the screen yourself."
+    "Stay Awake is on, since {since}. Omarchy then starts neither the screensaver nor "
+    "the lock by itself. Since the ledger began that adds nothing on its own: a minute "
+    "with no keyboard, mouse or touchpad for 5 minutes and nothing else going on is Idle."
 )
 AWAKE_OFF = (
     "Stay Awake is off: Omarchy starts the screensaver, then the lock, when the "
-    "computer is left alone, and the count pauses."
+    "computer is left alone, and the count stops."
 )
 
 
@@ -502,7 +503,7 @@ def counting(now, history=None):
     Stay Awake, the days that ran nearly round the clock and the days with
     no record at all."""
     today = units.local(now).date()
-    hist, state = clock.load_history(history or clock.DEFAULT_HISTORY)
+    hist, state = clock.load_history(history or clock.DEFAULT_HISTORY, today)
     recorded = (hist or {}).get("days", {})
     days = sorted(k for k in recorded if k <= clock.day_key(today))
     long_days = [k for k in days if recorded[k]["total"] >= LONG_DAY_MS]
@@ -519,11 +520,15 @@ def counting(now, history=None):
                  "text": clock.fmt(recorded[k]["total"]) if k in recorded else ""}
                 for k in keys[-LONG_DAYS_LISTED:]]  # fmt: skip
 
+    # M155: the rule's first day; nothing before it is in the history read
+    first_ledger = (hist or {}).get("first", "")
     return {
         "schema": SCHEMA,
         "history": state,
         "what_counts": COUNTS,
         "what_pauses": PAUSES,
+        "first_ledger_day": first_ledger,
+        "first_ledger_day_text": plain_day(first_ledger, today) if first_ledger else "",
         "stay_awake": stay_awake(now),
         "first_day": days[0] if days else "",
         "first_day_text": plain_day(days[0], today) if days else "",
@@ -592,6 +597,22 @@ OTHER_DRIVES = (
     "Disktree and press v to choose it."
 )
 NO_AI = "none chosen"
+# the ledger in README's privacy words (M154)
+LEDGER_HOLDS = (
+    "For each stretch of minutes: what it went to, the apps in front and for how long, "
+    "which players were playing, which agents worked, and the busiest programs by name "
+    "with their processor time and bytes. While paused, only that the minutes were paused."
+)
+LEDGER_NEVER = (
+    "Window titles, what was playing, web addresses, file paths, command lines, what is "
+    "in an agent's files, or a single key you pressed."
+)
+LEDGER_LOOKS = (
+    "Each minute: the window in front and the screen lock; whether the keyboard, mouse "
+    "or touchpad was used in the last 5 minutes; which media players say they are "
+    "playing; each of your own programs' names, processor time and bytes read and "
+    "written; and when each agent's files last changed, never what is in them."
+)
 
 
 def about(agent=""):
@@ -620,10 +641,15 @@ def about(agent=""):
         "records": [
             {"what": "Screen time",
              "size_text": size_text(clock.DATA_DIR),
-             "detail": "How long each app's window was in front while the screen was on, "
-                       "per day and per hour. Not what was typed, seen or opened inside an app, "
-                       "and no web addresses.",
+             "detail": "Each app's Active time, per day and per hour: the minutes that went to "
+                       "you, to something playing, to an agent working or to a busy program. "
+                       "Not what was typed, seen or opened inside an app, and no web addresses.",
              "where": folder(clock.DATA_DIR)},
+            {"what": "Ledger",
+             "detail": LEDGER_HOLDS,
+             "never": LEDGER_NEVER,
+             "looks_at": LEDGER_LOOKS,
+             "where": folder(os.path.join(clock.DATA_DIR, "ledger"))},
             {"what": "Disk space",
              "size_text": size_text(space.state_dir()),
              "detail": "Free space every 15 minutes, and once a day the size of folders and of "
@@ -652,7 +678,7 @@ def periods(today, history=None, names=None):
     """Every week and month there is a record of, newest first, each as the
     Time engine's own report of it: its label, its total and every app's
     time (M95). Nothing is added up here: each period is the engine's."""
-    hist, state = clock.load_history(history or clock.DEFAULT_HISTORY)
+    hist, state = clock.load_history(history or clock.DEFAULT_HISTORY, today)
     # the days with any time on them, up to today, as the engine totals them
     days = sorted(clock.daily_totals(hist, today)) if state == "ok" else []
     if not days:
@@ -758,12 +784,69 @@ def plugin_version():
         return ""
 
 
+LEDGER_IS = {
+    "none": "No ledger yet: it begins the first minute this version records.",
+    "ok": "The ledger holds on every day checked.",
+    "bad": "The ledger does not hold on some days.",
+}
+
+
+def ledger_health(now):
+    """The five invariants on the last 7 days of the ledger (M154): which
+    hold, in the check's own words. Days and invariants only, no names."""
+    import minute_ledger
+
+    doc = minute_ledger.check_days(7)
+    today = units.local(now).date()
+    fails = [
+        {"day": d["day"], "day_text": plain_day(d["day"], today), "invariant": n, "what": what}
+        for d in doc["days"]
+        for n, what in d["fails"]
+    ]  # fmt: skip
+    state = "none" if not doc["days"] else "ok" if doc["ok"] else "bad"
+    return {
+        "is": LEDGER_IS[state],
+        "days_checked": len(doc["days"]),
+        "invariants": doc["invariants"],
+        "fails": fails,
+        "notices": capped_notices(minute_ledger, [d["day"] for d in doc["days"]]),
+    }
+
+
+# run 8b-1 (plan §15, item 5): a store too big to look at whole each minute
+STORE_CAPPED = (
+    "{name} keeps more than {cap:,} files of history: Worldpoint looks at only "
+    "part of them each minute, so some of its work may read Idle."
+)
+
+
+def capped_notices(ledger, days):
+    """One sentence for each AI whose store was over the cap on a day
+    checked, by its name."""
+    keys = set()
+    for day in days:
+        doc = ledger.load_day(day) or {}
+        capped = doc.get("capped")
+        keys |= (
+            {k for k in capped if isinstance(k, str)}
+            if isinstance(capped, list)
+            else set()
+        )
+    if not keys:
+        return []
+    import observe
+
+    names = ledger.names_for(keys)
+    return [{"name": names.label(k), "text": STORE_CAPPED.format(name=names.label(k), cap=observe.STORE_FILES_CAP)}
+            for k in sorted(keys)]  # fmt: skip
+
+
 def health(now):
     """Whether each part is recording, from its own files: when each was last
     written and what the newest record in it is."""
     history = clock.DEFAULT_HISTORY
     written, written_text = age(history, now)
-    hist, state = clock.load_history(history)
+    hist, state = clock.load_history(history, units.local(now).date())
     days = sorted((hist or {}).get("days", {}))
     samples = space.load_samples(space.state_file("samples.jsonl"))
     last = samples[-1]["t"] if samples else None
@@ -785,11 +868,15 @@ def health(now):
     scan_text = units.when_text(scanned, now) if scanned else "none yet"
     # what the user can send when asking for help: versions, states and
     # times; never a file, a folder, an app or a size
+    ledger = ledger_health(now)
     problem_report = [
         f"Worldpoint {plugin_version()}",
         f"Screen time: {time_is} {len(days)} days recorded; last written {written_text}.",
         (f"Disk: {disk_is} {len(samples)} samples; last sample {sample_text}; last scan "
          f"{scan_text}; exact sizes {'on' if helper else 'off'}."),
+        (f"Ledger: {ledger['is']} {ledger['days_checked']} days checked, "
+         f"{len({f['day'] for f in ledger['fails']})} not holding"
+         f"{'; ' + str(len(ledger['notices'])) + ' history read in part' if ledger['notices'] else ''}."),
     ]  # fmt: skip
     return {
         "schema": SCHEMA,
@@ -815,6 +902,7 @@ def health(now):
             "note": "A sample is due every 15 minutes while the computer is awake, a scan "
                     "once a day.",
         },
+        "ledger": ledger,
         "problem_report": problem_report,
     }  # fmt: skip
 

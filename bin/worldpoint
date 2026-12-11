@@ -85,9 +85,12 @@
 #                      cache folder's owner: the stored join the report's
 #                      first part is made from (python/apps_store.py)
 #   worldpoint import --dry-run | --apply
-#                      the one-time import of the two older plugins' history
-#                      (python/import_old.py, M67): --dry-run says what would
-#                      come over and writes nothing; --apply backs up first
+#                      the one-time import from the two older plugins
+#                      (python/import_old.py, M67): Screen Time's names and
+#                      Disk Space's history; screen time itself counts from
+#                      the ledger's first day (M155). --dry-run says what
+#                      would come over and writes nothing; --apply backs up
+#                      first
 #
 # The report is one Markdown document (python/whole_report.py, M57): each
 # app's cache folder beside how much the app was used, from the stored join;
@@ -303,6 +306,46 @@ json_whole() {
     # delete does not free at once
     usage | trend) "$python" "$space_engine" card | "$python" -I "$plugin/python/figures.py" "$topic" ;;
     cleanups | held) "$python" "$space_engine" report --json | "$python" -I "$plugin/python/figures.py" "$topic" ;;
+    # the Ledger page's numbers for a period, every app that ran (M154);
+    # a day's hours by label; the busy programs and which are worth a look
+    ledger)
+      local lkind=${2:-day} lkey=${3:-}
+      case "$lkind" in
+        day | week) [[ -z $lkey ]] && lkey=$(date +%F) ;;
+        month) [[ -z $lkey ]] && lkey=$(date +%Y-%m) ;;
+        year) [[ -z $lkey ]] && lkey=$(date +%Y) ;;
+        *) lkind= ;;
+      esac
+      [[ -n $lkind && $lkey =~ ^[0-9]{4}(-[0-9]{2}){0,2}$ ]] || {
+        echo "usage: worldpoint json ledger day|week|month|year [key]" >&2
+        return 2
+      }
+      # nothing recorded: the figures say so, as figures (M83)
+      out=$("$python" "$time_engine" ledger --page "$lkind:$lkey") && printf '%s\n' "$out" ||
+        "$python" -I "$plugin/python/figures.py" nothing "$out"
+      ;;
+    ledger-hours)
+      [[ -z $key ]] && key=$(date +%F)
+      [[ $key =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || {
+        echo "usage: worldpoint json ledger-hours [YYYY-MM-DD]" >&2
+        return 2
+      }
+      "$python" -I "$plugin/python/minute_ledger.py" hours "$key"
+      ;;
+    busy)
+      local bkind=${2:-week} bkey=${3:-}
+      case "$bkind" in
+        day | week) [[ -z $bkey ]] && bkey=$(date +%F) ;;
+        month) [[ -z $bkey ]] && bkey=$(date +%Y-%m) ;;
+        year) [[ -z $bkey ]] && bkey=$(date +%Y) ;;
+        *) bkind= ;;
+      esac
+      [[ -n $bkind && $bkey =~ ^[0-9]{4}(-[0-9]{2}){0,2}$ ]] || {
+        echo "usage: worldpoint json busy day|week|month|year [key]" >&2
+        return 2
+      }
+      "$python" -I "$plugin/python/minute_ledger.py" busy "$bkind" "$bkey"
+      ;;
     # each Time page's total beside its average, and the card's own line
     averages) "$python" "$time_engine" card | "$python" -I "$plugin/python/figures.py" averages ;;
     # every stored app key with its label and total (python/names_set.py)
@@ -314,7 +357,7 @@ json_whole() {
       "$python" -I "$plugin/python/settings.py" page "${values[@]}"
       ;;
     *)
-      echo "usage: worldpoint json day|week|month|year|last-day|last-week|last-month|last-year [key]|disk <cut>|apps <cut> [app]|unused|hours [period] [key]|warnings|usage|trend|room|fit|cleanups|held|averages|counting|periods|feedback|about|health|keys|settings" >&2
+      echo "usage: worldpoint json day|week|month|year|last-day|last-week|last-month|last-year [key]|disk <cut>|apps <cut> [app]|unused|hours [period] [key]|warnings|usage|trend|room|fit|cleanups|held|averages|counting|periods|feedback|about|health|keys|settings|ledger [period] [key]|ledger-hours [day]|busy [period] [key]" >&2
       return 2
       ;;
   esac
@@ -610,11 +653,12 @@ do_own() {
   # the row each job belongs to: only a row the catalog shows as Worldpoint's
   # own is ever done, whatever name is asked for
   case "$what" in
-    save-my-time-as-a-spreadsheet | delete-my-history | turn-off-exact-sizes) row=$what ;;
+    save-my-time-as-a-spreadsheet | delete-my-history | turn-off-exact-sizes | pause-my-screen-time) row=$what ;;
     never-suggest | suggest-again) row=never-suggest-removing-an-app ;;
     set) row=change-worldpoints-settings ;;
+    restore) row=restore-my-history-from-a-backup ;;
     *)
-      echo "usage: worldpoint do save-my-time-as-a-spreadsheet|never-suggest <key>|suggest-again <key>|set <key> minus|plus|toggle|turn-off-exact-sizes|delete-my-history" >&2
+      echo "usage: worldpoint do save-my-time-as-a-spreadsheet|never-suggest <key>|suggest-again <key>|set <key> minus|plus|toggle|turn-off-exact-sizes|delete-my-history|pause-my-screen-time|restore <file>" >&2
       exit 2
       ;;
   esac
@@ -623,8 +667,16 @@ do_own() {
     save-my-time-as-a-spreadsheet)
       name="worldpoint-time-$(date +%F).csv"
       handoff_write "$HOME/Documents/$name" "$python" -I "$plugin/python/export_time.py"
-      handoff_notify "Spreadsheet saved" "Documents/$name"
-      echo "Saved Documents/$name"
+      # the ledger's stretches beside it, once the ledger has a day (M154)
+      if "$python" -I "$plugin/python/export_time.py" --has-runs; then
+        runs="worldpoint-ledger-$(date +%F).csv"
+        handoff_write "$HOME/Documents/$runs" "$python" -I "$plugin/python/export_time.py" --runs
+        handoff_notify "Spreadsheets saved" "Documents/$name and $runs"
+        echo "Saved Documents/$name and $runs"
+      else
+        handoff_notify "Spreadsheet saved" "Documents/$name"
+        echo "Saved Documents/$name"
+      fi
       ;;
     never-suggest | suggest-again)
       if [[ $what == never-suggest ]]; then
@@ -676,11 +728,28 @@ do_own() {
         echo "Exact sizes are off."
       fi
       ;;
+    pause-my-screen-time)
+      # M154: pause, or resume if paused; the tick reads pause.json each minute
+      "$python" -I "$plugin/python/minute_ledger.py" pause || {
+        echo "That could not be changed."
+        exit 1
+      }
+      ;;
     delete-my-history)
       # the one named exception to "the plugin never deletes" (M81): its own
       # recorded data, to the Trash. Only once the row is shown (above), and
-      # python/forget.py refuses while the tracker could write it back.
+      # python/forget.py refuses unless the tracker let go first: the
+      # tracker runs this itself, quiet (M173).
       "$python" -I "$plugin/python/forget.py" apply
+      ;;
+    restore)
+      # a backup the card offered, and only that one (M173); the tracker
+      # runs this itself once it has let go, as for Delete my history
+      "$python" -I "$plugin/python/backup.py" offered "$arg" || {
+        echo "That backup is not in your Backups folder."
+        exit 2
+      }
+      "$python" -I "$plugin/python/backup.py" restore "$arg"
       ;;
   esac
 }
@@ -713,6 +782,17 @@ case "$1" in
     exit 1
     ;;
   json) json_out "${2:-}" "${3:-}" "${4:-}" ;;
+  # the ledger's own checks (M154): the five invariants, and its days
+  # labelled again with today's rule (after N or M changes)
+  ledger)
+    case "${2:-}" in
+      check | rebuild) exec "$python" -I "$plugin/python/minute_ledger.py" "${@:2}" ;;
+      *)
+        echo "usage: worldpoint ledger check [--days N] [--json] | rebuild [--day YYYY-MM-DD]" >&2
+        exit 2
+        ;;
+    esac
+    ;;
   fit) fit_out "${@:2}" ;;
   # the wait for a plan still being worked out, and the guarded move a
   # cleanup plan runs (M102)

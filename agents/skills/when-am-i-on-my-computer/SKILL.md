@@ -12,8 +12,17 @@ description: >
 
 # When the computer is used
 
-Worldpoint keeps, for each day, how much of every clock hour had a window in
-front. It adds those up over a period; you say what it found.
+Worldpoint's time is Active, by its one rule (rule 8 of the shared rules):
+
+> Each minute your laptop is awake goes to exactly one thing. If you used
+> the keyboard, mouse or touchpad in the last 5 minutes, it goes to the app
+> on screen. If not, to what was playing audio or video. Those two are
+> Active. If nothing was playing, to an agent that was working, or else to
+> the program keeping the laptop busy: the laptop on its own, kept in the
+> Ledger. Otherwise it is Idle.
+
+It keeps, for each day, how much of every clock hour was Active, and
+adds those up over a period; you say what it found.
 
 **The shared rules bind this task:** read `<plugin>/agents/RULES.md` first.
 `<plugin>` is the folder this file is in, three levels up. This task only reads.
@@ -47,9 +56,9 @@ For another period, the same command with its date after it prints it:
 2. **Say the `note` when there is one.** Days with a total and no hours are
    not in the hours at all, and a period with no hours has none: say that,
    never spread a day's total over the clock.
-3. **An hour of screen time is not an hour at the keyboard.** The count
-   runs while a window is in front and the screen is on. Do not conclude
-   when the user sleeps, works or rests.
+3. **An hour's time is its Active minutes, by the rule above.** An agent
+   or a busy program working while the user was away is not in it. Do not
+   conclude when the user sleeps, works or rests.
 4. **A total over many days is not a usual day.** "9 AM: 40h" over a year is
    the sum of every day's 9 o'clock hour. Do not divide it.
 

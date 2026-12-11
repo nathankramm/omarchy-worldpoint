@@ -42,13 +42,16 @@ BarWidget {
     // running (keepLoaded) until the shell restarts: tracking runs old code,
     // and an old Model rejects a newer engine's card and keeps showing stale
     // numbers. Say so instead of staying silent.
-    readonly property int expectedServiceVersion: 9
+    readonly property int expectedServiceVersion: 16
     readonly property bool serviceStale: root.service !== null && root.service.serviceVersion !== root.expectedServiceVersion
     // #3: the Service won't write a history.json it can't keep whole.
     readonly property bool historyBlocked: root.timeService !== null && root.timeService.historyReadOnly === true
     // One muted line, in the glance's footer and the pages' footer.
-    readonly property string noticeShort: root.serviceStale ? "Restart the shell to finish updating" : (root.historyBlocked ? "Not saving history: update Worldpoint" : "")
-    readonly property string noticeLong: root.serviceStale ? "Log out and back in to finish updating" : (root.historyBlocked ? "Not saving your history: update Worldpoint" : "")
+    // M154: else the ledger's own line, in the engine's words (paused, the
+    // input monitor's fallback, a second shell)
+    readonly property string ledgerNotice: root.timeService !== null && root.timeService.ledgerNotice ? root.timeService.ledgerNotice : (root.timeService !== null && root.timeService.freshNotice ? root.timeService.freshNotice : "")
+    readonly property string noticeShort: root.serviceStale ? "Restart the shell to finish updating" : (root.historyBlocked ? "Not saving history: update Worldpoint" : root.ledgerNotice)
+    readonly property string noticeLong: root.serviceStale ? "Log out and back in to finish updating" : (root.historyBlocked ? "Not saving your history: update Worldpoint" : root.ledgerNotice)
     // Static UI text, shown only while there is no good card yet (TD14).
     readonly property string fallbackText: {
         if (!root.timeService)
@@ -445,7 +448,7 @@ BarWidget {
             askFallback: root.askFallbackText
             onAskElseRequested: root.handOff(() => root.runReport("ask"), true)
             // a row Worldpoint does itself, after its one question (M80)
-            askBusy: askDoProc.running
+            askBusy: askDoProc.running || (root.timeService !== null && root.timeService.lettingGo === true)
             onAskOwnRequested: (what, argument, second) => root.askDo(what, argument, second)
             handoffNote: root.handoffNote
             // the line belongs to the place it was asked from
@@ -592,8 +595,25 @@ BarWidget {
         if (second !== "")
             words.push(second);
         root.handoffNote = "";
-        askDoProc.command = ["bash", "-lc", 'exec "$@"', "bash", root.reportScript].concat(words);
+        const command = ["bash", "-lc", 'exec "$@"', "bash", root.reportScript].concat(words);
+        // M173: these two change the tracker's own files, so the tracker
+        // runs them once it has let go; an older Service cannot, and says so
+        if (what === "delete-my-history" || what === "restore") {
+            if (root.serviceStale || root.timeService === null)
+                root.handoffNote = root.noticeShort !== "" ? root.noticeShort : "That could not be done.";
+            else
+                root.timeService.runLetGo(command);
+            return;
+        }
+        askDoProc.command = command;
         askDoProc.running = true;
+    }
+
+    Connections {
+        target: root.timeService
+        function onLetGoDone(text) {
+            root.askDone(text);
+        }
     }
 
     function askDone(text) {
@@ -665,6 +685,14 @@ BarWidget {
                 "panel": id,
                 "argv": []
             });
+        }
+        // the Ledger page of a Time page, as its link opens it: today | week
+        // | month | year (run 8b-1; a screenshot aid, like panel)
+        function ledger(page: string): void {
+            if (["today", "week", "month", "year"].indexOf(page) < 0)
+                return;
+            root.openFullView("time", page);
+            maCard.ledgerTab = page;
         }
         // the Space preview mode (D130): a saved fixture state's card in the
         // real card (tests/fixtures/preview/<name>); "" goes back to the live card

@@ -14,8 +14,16 @@ description: >
 
 # Each app's time
 
-Worldpoint counts the time each app's window was in front while the screen
-was on. It computes every figure; you find the app's and say them.
+Worldpoint's time is Active, by its one rule (rule 8 of the shared rules):
+
+> Each minute your laptop is awake goes to exactly one thing. If you used
+> the keyboard, mouse or touchpad in the last 5 minutes, it goes to the app
+> on screen. If not, to what was playing audio or video. Those two are
+> Active. If nothing was playing, to an agent that was working, or else to
+> the program keeping the laptop busy: the laptop on its own, kept in the
+> Ledger. Otherwise it is Idle.
+
+It computes every figure; you find the app's and say them.
 
 **The shared rules bind this task:** read `<plugin>/agents/RULES.md` first.
 `<plugin>` is the folder this file is in, three levels up. This task only reads.

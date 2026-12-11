@@ -36,9 +36,10 @@ is and is not recorded; `leaves_this_computer`; and `private`. `your_ai`
 says which AI answers: its `name`, `what_it_gets` from Worldpoint, and
 `how_to_change` it. `scan_why` says why a scan can take several minutes.
 
-`counting` has `what_counts` and `what_pauses`, how screen time is counted,
-in Worldpoint's own words, and `stay_awake`, with a `text` on what Stay
-Awake does to the count.
+`counting` has `what_counts`, the rule each awake minute follows, and
+`what_pauses`, what stops the count and what Idle is, in Worldpoint's own
+words; and `stay_awake`, with a `text` on what Stay Awake does to the
+count. The Ledger's part of `records` says what the ledger keeps.
 
 `trend` has `lines`, the warning lines, each with its `name` and
 `below_text`, the free space it is drawn at; `updates`, what Omarchy does
