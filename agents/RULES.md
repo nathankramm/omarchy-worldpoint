@@ -36,6 +36,13 @@ only what is its own; where the two differ, the stricter one holds.
    than was approved. If a command fails, stop and say so. A command that
    needs the sudo password goes to the user to run. If you cannot stop and
    ask before running a command, run none: show the commands instead.
+   The yes to the question is not the last word: where your harness asks
+   the user again before a command that changes something, that is theirs
+   to answer each time. A command the user declines there did not run:
+   run nothing in its place and do not ask for it again. Where the plan
+   has a `receipt`, name to it only the steps that ran, by their numbers;
+   if none ran, end it with the plan's `none_command` and say that nothing
+   was changed.
 6. **Worldpoint's files are Worldpoint's.** Do not edit, move or delete
    anything in its folders; what may be changed has a command for it.
    **Never list or search Worldpoint's folders:** every file you need is

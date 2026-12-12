@@ -374,8 +374,11 @@ report. The page opens on the tab for the view you were in.
 Worldpoint opens an AI itself only in a mode that AI enforces:
 
 - **Claude Code** opens in plan mode for a question, where it can change
-  nothing. For a job it opens in its mode that asks before every command,
-  with only that job's own commands allowed after your yes.
+  nothing. For a job it opens in its mode that asks before every command.
+  After your yes to the job's one question, Claude Code still asks you
+  itself before each command that moves, removes or changes anything of
+  yours. Only reading the figures, a listing and Worldpoint's own record
+  of the cleanup need no second yes.
 - **Grok** opens in its mode that asks first.
 - **Any other AI is not opened.** Worldpoint writes the figures as always,
   puts the prompt on the clipboard and says "Prompt copied — paste it into

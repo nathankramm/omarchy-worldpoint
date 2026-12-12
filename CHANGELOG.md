@@ -4,6 +4,29 @@ What changes for the user, newest first: one `## <version>` entry per
 release. The top entry must be `manifest.json`'s `version`, or
 `tools/release.sh` refuses the release.
 
+## 1.0.2
+
+**Claude Code asks you itself before every command that changes something.**
+
+- **No cleanup, removal or rename is allowed in advance any more.** Until
+  now a job started Claude Code with that job's own commands allowed, so
+  after your yes to the job's one question they ran with no further
+  prompt from Claude Code: emptying the Trash, moving a Downloads file or
+  a cache folder to the Trash, removing the plugin, putting something
+  back, saving a backup, renaming or hiding an app. Only the prompt's
+  words stood between the question and the command. Found in the
+  marketplace review. Now none of them is allowed in advance: Claude Code
+  shows its own prompt for each one, every time.
+- **What still runs without a second prompt** only reads or keeps
+  Worldpoint's own notes: reading the figures written for the job, a
+  listing of what is there, waiting for a plan, working a plan out, and
+  the record of what a cleanup freed.
+- **A command you decline is not recorded as run.** The record of a
+  cleanup names only the steps that ran; if you decline them all, nothing
+  is recorded.
+- Grok, questions that only read and the copied prompt for any other AI
+  are as in 1.0.1. Nothing recorded changes, and no restart is needed.
+
 ## 1.0.1
 
 **Worldpoint opens an AI only in a mode that asks first.**

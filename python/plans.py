@@ -1069,65 +1069,91 @@ def trashed_one(path, when, held, steps, gone, cache=False):
         gone.add(kind, NOT_IN_TRASH.format(name=name, when=when, gone=GONE))
 
 
-# What the two tasks that measure first may run, fixed when the AI starts
-# (M102): the plan is worked out while the AI opens, so its allow-list
-# cannot wait for it. The Trash's commands are always the same two; a file
-# in Downloads goes by Worldpoint's guarded move, which checks where the path
-# really leads, so its rule may take any path.
+# What a hand-off may let Claude Code run with no prompt of its own (M183,
+# the marketplace review's second finding on #18011): a command that only
+# reads or waits, or Worldpoint's receipt, which writes only its own
+# bookkeeping. Whatever moves, removes or changes the user's files, apps or
+# settings is on no list, a plan's own steps too: each meets Claude Code's
+# own prompt, every time, so the yes is never only the prompt's wording.
+# A listing is allowed only in a form named here (None: one argument, any
+# value); one not named is asked about, which is the safe way to fail.
+LOOKS = (
+    ("du", "-sh", "--", None),
+    ("ls", "-l", "--", None),
+    ("gio", "list", "trash://"),
+    ("pacman", "-Qi", "--", None),
+    ("paccache", "-dk1"),
+    ("journalctl", "--disk-usage"),
+)
+# The two tasks that measure first (M102): the AI opens while the plan is
+# worked out, so what it may run unasked is fixed before the plan exists.
 MEASURED_FIRST = {"empty-the-trash": "trash", "clean-up-my-downloads": "downloads"}
-# the two app tasks, when the card did not say which app: the plan comes
-# after the AI asks, so a cache folder's move cannot be on an exact list
-CHOSEN_LATER = ("clear-an-apps-cache", "remove-an-app-completely")
+
+
+def only_looks(argv):
+    """Whether argv is, word for word, one of the listings named in LOOKS."""
+    return any(
+        len(argv) == len(form) and all(f is None or f == a for f, a in zip(form, argv))
+        for form in LOOKS
+    )
+
+
+def bash_rules(commands):
+    """Each command as a rule that holds it exactly. One a rule could not
+    hold exactly is left out: it then meets the AI's own approval."""
+    lines = [shlex.join(c) for c in commands]
+    return [f"Bash({c})" for c in lines if not set(c) & set("(),*\n\r")]
+
+
+def receipt_rules(tool, pid, app=()):
+    """The receipt's two commands (the second also with the steps that
+    ran, or `none`): Worldpoint's own, writing only its own record."""
+    receipt = [tool, "receipt", pid]
+    rules = bash_rules([[*receipt, "start", *app, "--json"], [*receipt, "--json"]])
+    return [*rules, f"Bash({shlex.join([*receipt, '--json'])} *)"]
 
 
 def fixed_rules(pid, here):
-    """Claude Code allow rules fixed before a task's plan exists: for one
-    that measures first, its commands, the receipt's two and the wait for
-    the plan; for an app task started with no app, the guarded cache move."""
-    tool = os.path.join(here, "bin", "worldpoint")
-    if pid in CHOSEN_LATER:
-        # started with no app (run 7e, item 28): the guarded move takes only
-        # a folder the apps join gives that app, so its rule may take any
-        return [f"Bash({shlex.join([tool, 'move-to-trash', 'cache'])} *)"]
-    if pid == "empty-the-trash":
-        commands = [["gio", "list", "trash://"], ["gio", "trash", "--empty"]]
-        own = []
-    elif pid == "clean-up-my-downloads":
-        commands = []
-        own = [f"Bash({shlex.join([tool, 'move-to-trash', 'downloads'])} *)"]
-    else:
+    """Claude Code allow rules fixed before a task's plan exists, for a
+    task that measures first: the Trash's listing and the receipt's two.
+    Never the command that empties or moves (M183)."""
+    if pid not in MEASURED_FIRST:
         return []
-    receipt = [tool, "receipt", pid]
-    commands += [[*receipt, "start", "--json"], [*receipt, "--json"]]
-    rules = [f"Bash({shlex.join(c)})" for c in commands]
-    return [*rules, f"Bash({shlex.join([*receipt, '--json'])} *)", *own]
+    looks = [["gio", "list", "trash://"]] if pid == "empty-the-trash" else []
+    tool = os.path.join(here, "bin", "worldpoint")
+    return [*bash_rules(looks), *receipt_rules(tool, pid)]
 
 
-def allow_rules(doc):
-    """The commands of a plan an AI may run with no further asking once the
-    user said yes, as Claude Code's allow rules, one for each (M92): every
-    step the user does not run themselves, each step's look-first listing,
-    and the receipt's two (the second also with the numbers of the steps
-    that ran). A command a rule could not hold exactly is left out: it then
-    meets the AI's own approval, which is the safe way to fail."""
-    commands = []
+def allow_rules(doc, here):
+    """What of a plan Claude Code may run with no prompt of its own, as its
+    allow rules (M92, M183): each step's look-first listing in a form LOOKS
+    names, and the receipt's two where the plan's receipt is Worldpoint's
+    own command for this task. Never a step: a step changes something."""
+    looks = []
     for s in doc.get("steps") or []:
-        if not s.get("by_user"):
-            commands.append(s.get("command", ""))
-        commands += s.get("look_first_commands") or []
-    receipt = doc.get("receipt") or {}
-    commands += [receipt.get("before_command", ""), receipt.get("after_command", "")]
-    rules = [f"Bash({c})" for c in commands if c and not set(c) & set("(),*\n\r")]
-    if receipt.get("after_command") and f"Bash({receipt['after_command']})" in rules:
-        rules.append(f"Bash({receipt['after_command']} *)")
+        looks += [a for a in s.get("look_first") or [] if only_looks(a)]
+    rules = bash_rules(looks)
+    tool, pid = os.path.join(here, "bin", "worldpoint"), doc.get("id")
+    before = (doc.get("receipt") or {}).get("before") or []
+    start = [tool, "receipt", pid, "start"]
+    own = pid in RECEIPTS and before[:4] == start and before[-1:] == ["--json"]
+    if own and len(before) <= 6:
+        rules += receipt_rules(tool, pid, before[4:-1])
     return list(dict.fromkeys(rules))
+
+
+def print_rules(rules):
+    """One rule a line, and no line for none: an empty line would reach
+    Claude Code as a rule of its own."""
+    if rules:
+        print("\n".join(rules))
 
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if argv[:1] == ["fixed"] and len(argv) == 2:
-        print("\n".join(fixed_rules(argv[1], here)))
+        print_rules(fixed_rules(argv[1], here))
         return 0
     if argv == ["allow"]:
         # a plan on stdin: its allow rules, one a line
@@ -1136,7 +1162,7 @@ def main(argv=None):
         except ValueError:
             return 1
         if isinstance(doc, dict) and doc.get("state") == "ok":
-            print("\n".join(allow_rules(doc)))
+            print_rules(allow_rules(doc, here))
         return 0
     if not argv or argv[0] not in PLANS:
         print("usage: worldpoint plan " + "|".join(PLANS) + " [...]", file=sys.stderr)
@@ -1171,9 +1197,12 @@ def main(argv=None):
     if pid in RECEIPTS and doc["state"] == "ok":
         tool = [os.path.join(here, "bin", "worldpoint"), "receipt", pid]
         before, after = [*tool, "start", *rest[:1], "--json"], [*tool, "--json"]
+        # `none`: what ends a receipt when nothing ran (a step the user
+        # declined at their AI's own prompt did not run, M183)
         doc["receipt"] = {"before": before, "after": after,
                           "before_command": shlex.join(before),
-                          "after_command": shlex.join(after)}  # fmt: skip
+                          "after_command": shlex.join(after),
+                          "none_command": shlex.join([*after, "none"])}  # fmt: skip
     print(json.dumps(doc, ensure_ascii=False))
     return 0
 

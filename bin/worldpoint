@@ -213,7 +213,7 @@ PROMPT
     unused)
       # a task that acts from the report (M92): Claude in its ask-first
       # mode; the report, the skills and the receipt's two commands need no
-      # asking, and every removal still meets Claude's own approval
+      # asking, and every removal meets Claude's own approval (M183)
       mapfile -t allow < <(
         read_rules "$path"
         receipt_rules remove-apps-i-dont-use
@@ -415,6 +415,13 @@ receipt_out() {
 # (kind:key): then its figures are that period and the one before it.
 # What an acting task's AI may read with no asking: the skills and the
 # files written for it, each as a rule Claude Code takes (M92).
+#
+# Every rule a hand-off gives Claude Code is one of these, a command that
+# only reads or waits (fit, ready, a plan's listing), or one of
+# Worldpoint's own that writes only its bookkeeping (plan, receipt). No
+# command that changes the user's files, apps or settings is ever among
+# them: each meets Claude Code's own prompt (M183).
+# tests/test_allowed_rules.py holds every hand-off to it.
 read_rules() {
   local file
   printf 'Read(/%s/**)\n' "$plugin/agents"
@@ -473,6 +480,11 @@ ready() {
   printf '{"schema": 1, "state": "measuring", "question": "", "steps": [], "notes": ["Worldpoint is still measuring. Run the same command again to wait for it."]}\n'
 }
 
+# What an acting task's prompt says of Claude Code's own prompt (M183): the
+# yes to the plan's question is not the last word, and a command declined
+# there did not run, so a receipt is told only what ran.
+asked_again=" My AI asks me again before each command that changes something. One I decline there did not run: run nothing in its place. Where the plan has a receipt, name to it only the steps that ran, or the one word none if none ran."
+
 task() {
   local name=${1:-} period=${2:-} stamp topic file prompt start kind rule looking=""
   local plan=() topics=() keys=() files=() words=() allow=() args=() i planned plan_file="" apps_file=""
@@ -526,7 +538,9 @@ task() {
     # works the plan out now and hands it over as one more file: the AI asks
     # the plan's one question and nothing else. Only an AI that stops to ask
     # (Claude, in its ask-first mode) may then run the plan's commands, and
-    # only those: they are its allow-list.
+    # each one that changes something meets Claude Code's own prompt: the
+    # allow-list holds the plan's listings and the receipt, never a step
+    # (M183).
     [[ $period == app:?* ]] && args=("${period#app:}")
     # Free up space counts as seen, as Ask did when it was planned from the
     # report: what can be cleaned now is the card's new baseline (D58)
@@ -540,26 +554,22 @@ task() {
       files+=("$plan_file")
       mapfile -t allow < <("$python" -I "$plugin/python/plans.py" allow <"$plan_file")
       # a folder the user names in answer to the backup's question is
-      # planned again, once (M100); the plan keeps it, and the backup's own
-      # command, exact, names no folder (M110)
+      # planned again, once (M100): planning writes only Worldpoint's note
+      # of the folder. The backup itself is asked about (M183)
       [[ $planned == back-up-my-history ]] &&
         allow+=("Bash($here/worldpoint plan $planned *)")
       rule="This task changes something, and its plan is already written for you: $plan_file. If the plan has nothing to run, say what its notes say and stop: ask nothing. Otherwise ask me the plan's question, word for word, once, and change nothing before my yes."
     else
       if [[ $planned != - ]]; then
-        # the plan waits for what the user says: its own command, and the
-        # receipt's or the names command's, by their first words; and a
-        # cache folder by the guarded move, which checks the app and the
-        # path itself (run 7e, item 28)
+        # the plan waits for what the user says: its own command, which
+        # changes nothing, and the receipt's, by their first words. The
+        # names command and the guarded move change something: each is
+        # asked about (M183)
         allow=("Bash($here/worldpoint plan $planned *)")
-        case "$planned" in
-          rename-or-hide-an-app) allow+=("Bash($here/worldpoint names --planned)") ;;
-          *)
-            mapfile -t -O "${#allow[@]}" allow < <(receipt_rules "$planned")
-            allow+=("Bash($here/worldpoint receipt $planned start * --json)")
-            mapfile -t -O "${#allow[@]}" allow < <("$python" -I "$plugin/python/plans.py" fixed "$planned")
-            ;;
-        esac
+        if [[ $planned != rename-or-hide-an-app ]]; then
+          mapfile -t -O "${#allow[@]}" allow < <(receipt_rules "$planned")
+          allow+=("Bash($here/worldpoint receipt $planned start * --json)")
+        fi
       fi
       # what is still to choose, said plainly (run 7e, item 26): never
       # "as the skill says", which left the AI looking for a plan file
@@ -574,7 +584,7 @@ task() {
       rule+=" If the plan has nothing to run, say what its notes say and stop: ask nothing. Otherwise ask me the plan's question, word for word, once, and change nothing before my yes."
     fi
     if handoff_plans_first; then
-      rule+=" Then run only the plan's commands, word for word."
+      rule+=" Then run only the plan's commands, word for word.$asked_again"
     else
       rule+=" Do not run the plan's commands yourself: show them and I will run them."
     fi
@@ -593,8 +603,9 @@ task() {
   handoff_open_agent "$prompt" act "${allow[@]}"
 }
 
-# A task that measures first (M102): the AI opens at once, with the
-# allow-list its plan will need, fixed now; what it reads follows, measured
+# A task that measures first (M102): the AI opens at once, with what it may
+# run unasked fixed now (the wait, the Trash's listing, the receipt: never
+# the command that empties or moves, M183); what it reads follows, measured
 # beside it. Its prompt says to wait for the plan with `ready`.
 # What a task that measures first says before it waits (run 7f, item 33):
 # the wait was over two minutes with nothing said. Worldpoint's words.
@@ -617,7 +628,7 @@ task_measured() {
   mapfile -t -O "${#allow[@]}" allow < <(read_rules "${files[@]}")
   rule="This task changes something. Worldpoint is measuring what is there now while you start. Before anything else, tell me so in these words: \"$measuring_first\" Then run $here/worldpoint ready $plan_file and wait for it. It prints the plan once it is ready, and the other files are written by then. If it says it is still measuring, run it again. If the plan has nothing to run, say what its notes say and stop: ask nothing. Otherwise ask me the plan's question, word for word, once, and change nothing before my yes."
   if handoff_plans_first; then
-    rule+=" Then run only the plan's commands, word for word."
+    rule+=" Then run only the plan's commands, word for word.$asked_again"
   else
     rule+=" Do not run the plan's commands yourself: show them and I will run them."
   fi

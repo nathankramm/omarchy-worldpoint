@@ -114,8 +114,9 @@ handoff_agent_ready() {
 }
 
 # Whether the default AI may run a plan's commands itself once the user said
-# yes: Claude alone, which Worldpoint starts in its ask-first mode with an
-# allow-list (handoff_open_agent). Every other AI is told to show them.
+# yes: Claude alone, which Worldpoint starts in its ask-first mode, where
+# each command that changes something meets Claude Code's own prompt
+# (handoff_open_agent, M183). Every other AI is told to show them.
 handoff_plans_first() {
   [[ $(omarchy-default-agent 2>/dev/null) == claude ]] && command -v claude >/dev/null
 }
@@ -166,10 +167,11 @@ handoff_paste() {
 # for itself, and opens no other.
 #   Claude  a task that only reads, and the plain Ask: plan mode, as before
 #           (Disk Space's D33). A task that acts (`act`): its ask-first
-#           mode, with RULEs, an allow-list of exactly what the task may run
-#           and read. After the skill's one question those run with no
-#           further screen; anything else still meets Claude Code's own
-#           approval. Checked against Claude Code 2.1.332.
+#           mode, with RULEs: what the task may read, and the few commands
+#           that only read, wait or write Worldpoint's own bookkeeping.
+#           Every command that changes the user's files, apps or settings
+#           is on no list: it meets Claude Code's own approval, every time
+#           (M183). Checked against Claude Code 2.1.332.
 #   Grok    its ask-first mode (`--permission-mode default`), for every
 #           hand-off: it had run in "always-approve".
 # Any other AI, and one of these two whose command is missing, is opened

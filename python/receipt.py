@@ -3,7 +3,8 @@
 
     receipt.py start TASK            the plan as JSON on stdin, for a task
                                      that has one; none for the others
-    receipt.py done TASK [WHAT ...]  WHAT: which parts were run
+    receipt.py done TASK [WHAT ...]  WHAT: which parts were run; `none`:
+                                     nothing ran, so no line is written
     --json                           the answer as JSON, for a task's AI; a
                                      person gets the one plain sentence (M90)
 
@@ -14,7 +15,9 @@ plan or the scan gave them, the paths, free space before and after and the
 figure expected. The user's AI passes only which parts it ran, each once: a
 plan's step numbers, whole numbers the plan has (none: all of them), a
 cleanup row's id or one of its folders' paths, an unused app's key. It
-never reads, adds or writes a figure.
+never reads, adds or writes a figure. The one word `none` says nothing ran
+(the user declined each command at their AI's own prompt, M183): the
+receipt is closed and no line is written.
 
 One receipt at a time, one line for each: a second `done` is refused, and so
 is one that comes more than two hours after its start. Once the line is
@@ -62,6 +65,9 @@ SCANNED = ("disk-cleanup",)
 UNUSED = ("remove-apps-i-dont-use",)
 TASKS = (*PLANNED, *SCANNED, *UNUSED)
 STALE = 2 * 3600
+# the one word that ends a receipt with nothing run; no part has this name
+NONE = "none"
+NOTHING_RAN = "Nothing was run, so nothing is recorded."
 # what a removed package's files are filed under: the receipt names no file
 # of the package's, only where packages live
 PACKAGES = "/usr"
@@ -250,6 +256,11 @@ def done(task, what, now):
         return say("not-started", "No receipt was started for this task.", 1)
     if not 0 <= now - doc.get("started", 0) <= STALE:
         return say("too-late", "The receipt was started too long ago to be read against.", 1)  # fmt: skip
+    if what == [NONE]:
+        # nothing ran (the user declined each command, M183): the receipt
+        # is closed and no line is written, so no cleanup is recorded
+        space.write_json(space.state_file(OPEN), {**doc, "done": True})
+        return say("nothing-ran", NOTHING_RAN)
     ran, unknown = chosen(doc, what)
     if unknown or not ran:
         return say("unknown-part", "Name the parts that ran as the plan or the report names them.",
