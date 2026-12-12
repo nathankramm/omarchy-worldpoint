@@ -4,6 +4,23 @@ What changes for the user, newest first: one `## <version>` entry per
 release. The top entry must be `manifest.json`'s `version`, or
 `tools/release.sh` refuses the release.
 
+## 1.0.1
+
+**Worldpoint opens an AI only in a mode that asks first.**
+
+- **An AI other than Claude Code or Grok is no longer opened for you.**
+  Until now a row of the Ask page, Cleanup's Ask your AI and a warning's
+  Ask started any other AI through Omarchy's own launcher, which starts
+  most of them free to run commands without asking. Only the prompt's
+  words held such an AI back from a cleanup or a removal you had not
+  agreed to. Found in the marketplace review. Now Worldpoint writes the
+  figures as before, puts the prompt on the clipboard and says "Prompt
+  copied — paste it into your AI": you open your AI yourself and paste.
+- **Claude Code and Grok open as before**: Claude Code in plan mode for a
+  question and in its mode that asks first for a job, with only that
+  job's commands allowed; Grok in its mode that asks first.
+- Nothing recorded changes, and no restart is needed.
+
 ## 1.0.0
 
 **Worldpoint 1.0: screen time and disk space in one bar icon and one card.**

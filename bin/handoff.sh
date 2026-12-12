@@ -94,9 +94,9 @@ handoff_agent_reason() {
   fi
 }
 
-# omarchy-agent's own two checks, made before anything is written: it reports
-# a missing default or a missing agent on stderr and exits 1, which from the
-# bar's detached launch is no sign at all.
+# Two checks made before anything is written, the two Omarchy's own launcher
+# makes: no AI chosen, or the chosen one not installed. It says either on
+# stderr only, which from the bar's detached launch is no sign at all.
 handoff_agent_ready() {
   local agent
   agent=$(omarchy-default-agent 2>/dev/null)
@@ -104,7 +104,7 @@ handoff_agent_ready() {
     handoff_notify "No AI chosen — use Copy report" "Choose one in Omarchy menu › Install › AI"
     return 1
   fi
-  # omarchy-agent lets OpenClaw's package stand in for its command
+  # OpenClaw's package stands in for its command, as in Omarchy's launcher
   if ! command -v -- "$agent" >/dev/null &&
     ! { [[ $agent == openclaw ]] && omarchy-pkg-present openclaw >/dev/null 2>&1; }; then
     handoff_notify "Your AI ($agent) is not installed — use Copy report" \
@@ -115,13 +115,13 @@ handoff_agent_ready() {
 
 # Whether the default AI may run a plan's commands itself once the user said
 # yes: Claude alone, which Worldpoint starts in its ask-first mode with an
-# allow-list (handoff_open_agent). Every other AI shows the commands.
+# allow-list (handoff_open_agent). Every other AI is told to show them.
 handoff_plans_first() {
   [[ $(omarchy-default-agent 2>/dev/null) == claude ]] && command -v claude >/dev/null
 }
 
 # handoff_launch AGENT HOME_ENV COMMAND...: an AI's window the way
-# omarchy-agent opens it: the same window class, the same account home, and
+# Omarchy's own launcher opens it: the same window class, the same account home, and
 # ~/Work instead of $HOME (an AI never remembers trust for $HOME).
 handoff_launch() {
   local agent=$1 home_env=$2 pin home launch=()
@@ -148,10 +148,22 @@ handoff_claude_ask_first() {
   if [[ $(claude --help 2>/dev/null) == *'"manual"'* ]]; then echo manual; else echo default; fi
 }
 
+# handoff_paste PROMPT: the prompt to the clipboard, for the user to paste
+# into the AI they chose, and nothing opened (M182). The report or the
+# figures it names are written by now. It ends the script: a caller counts
+# on handoff_open_agent never coming back.
+handoff_paste() {
+  printf '%s' "$1" | wl-copy || handoff_fail "The clipboard refused it."
+  handoff_notify "Prompt copied — paste it into your AI" \
+    "Worldpoint opens only Claude Code and Grok itself, in a mode that asks first"
+  exit 0
+}
+
 # handoff_open_agent PROMPT [act RULE...]: the default AI, with the prompt,
-# in a mode of its own that stops to ask (M92). omarchy-agent starts every
-# AI free to run commands unasked; Worldpoint starts the ones it knows a
-# safer mode for itself:
+# only in a mode of its own that stops to ask (M92, M182). Omarchy's own
+# launcher starts most AIs free to run commands unasked, so Worldpoint
+# never opens one through it: it starts the two it knows an enforced mode
+# for itself, and opens no other.
 #   Claude  a task that only reads, and the plain Ask: plan mode, as before
 #           (Disk Space's D33). A task that acts (`act`): its ask-first
 #           mode, with RULEs, an allow-list of exactly what the task may run
@@ -160,13 +172,14 @@ handoff_claude_ask_first() {
 #           approval. Checked against Claude Code 2.1.332.
 #   Grok    its ask-first mode (`--permission-mode default`), for every
 #           hand-off: it had run in "always-approve".
-# An AI with no such mode Worldpoint knows of goes through omarchy-agent as
-# before, and its prompt tells it to run nothing.
+# Any other AI, and one of these two whose command is missing, is opened
+# by the user: the prompt goes to the clipboard (handoff_paste). A flag
+# for another AI that nobody tried here would be a guess, so there is none.
 handoff_open_agent() {
   local prompt=$1 mode=${2:-read} rules=("${@:3}") flags=()
   case "$(omarchy-default-agent 2>/dev/null)" in
     claude)
-      command -v claude >/dev/null || exec omarchy-agent --prompt "$prompt"
+      command -v claude >/dev/null || handoff_paste "$prompt"
       if [[ $mode == act ]]; then
         flags=(--permission-mode "$(handoff_claude_ask_first)")
         ((${#rules[@]})) && flags+=(--allowedTools "${rules[@]}")
@@ -176,9 +189,9 @@ handoff_open_agent() {
       handoff_launch claude CLAUDE_CONFIG_DIR claude "${flags[@]}" -- "$prompt"
       ;;
     grok)
-      command -v grok >/dev/null || exec omarchy-agent --prompt "$prompt"
+      command -v grok >/dev/null || handoff_paste "$prompt"
       handoff_launch grok GROK_HOME grok --permission-mode default -- "$prompt"
       ;;
-    *) exec omarchy-agent --prompt "$prompt" ;;
+    *) handoff_paste "$prompt" ;;
   esac
 }

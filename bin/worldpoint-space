@@ -5,8 +5,10 @@
 #
 #   worldpoint-space ask [boot|readonly]
 #                           write the report, then open the default coding agent
-#                           on it with the disk-cleanup skill (as omarchy-agent-crash);
-#                           Claude starts in plan mode (D33). A topic is a
+#                           on it with the disk-cleanup skill: Claude in plan
+#                           mode (D33), Grok in its ask-first mode; for any
+#                           other the prompt goes to the clipboard and nothing
+#                           opens (bin/handoff.sh, M182). A topic is a
 #                           warning's Ask agent: /boot nearly full (D123), a
 #                           read-only disk (D124)
 #   worldpoint-space open reclaim | open panel <id>

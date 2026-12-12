@@ -368,9 +368,22 @@ The card's third page lists what you can ask for, in four tabs: **Screen
 time · Disk · Apps · Worldpoint**. Its first line names your AI
 ("Your AI: Claude Code"): the one you chose in Omarchy menu › Install ›
 AI. Each row starts its own job, with Worldpoint's figures already written
-for it; the last row, **Ask something else ›**, opens your AI with the whole
-report. The page opens on the tab for the view you were in. Four of the
-rows are also one click away where their data is:
+for it; the last row, **Ask something else ›**, gives your AI the whole
+report. The page opens on the tab for the view you were in.
+
+Worldpoint opens an AI itself only in a mode that AI enforces:
+
+- **Claude Code** opens in plan mode for a question, where it can change
+  nothing. For a job it opens in its mode that asks before every command,
+  with only that job's own commands allowed after your yes.
+- **Grok** opens in its mode that asks first.
+- **Any other AI is not opened.** Worldpoint writes the figures as always,
+  puts the prompt on the clipboard and says "Prompt copied — paste it into
+  your AI". You open your AI yourself and paste. Omarchy's own launcher
+  starts most AIs free to run commands without asking, so Worldpoint does
+  not use it, and it does not guess at another AI's settings.
+
+Four of the rows are also one click away where their data is:
 
 - **Where did my time go?** (also at the foot of every Time page, for the
   day, week, month or year that page shows): which apps took the time, on

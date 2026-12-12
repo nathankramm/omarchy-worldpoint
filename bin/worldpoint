@@ -8,8 +8,10 @@
 #                      (blueprint §8 Q6)
 #   worldpoint ask [unused|boot|readonly]
 #                      the report to a file under $XDG_STATE_HOME/worldpoint/,
-#                      then the default coding agent opened on it; Claude starts
-#                      in plan mode (bin/handoff.sh). A topic narrows the
+#                      then the default coding agent opened on it: Claude in
+#                      plan mode, Grok in its ask-first mode; for any other
+#                      the prompt goes to the clipboard and nothing opens
+#                      (bin/handoff.sh, M182). A topic narrows the
 #                      prompt: `unused` is the report's last section, "Unused
 #                      apps", reviewed one app at a time (the card's "Remove
 #                      with agent ›", also `ask-unused`); `boot` and `readonly`
@@ -178,9 +180,9 @@ ask() {
       handoff_write "$path" report_unused_md
       # The plugin removes nothing, and each removal is the user's own yes to
       # one app. Claude starts in plan mode (handoff_open_agent), so it can run
-      # nothing before the user approves. omarchy-agent starts every other
-      # agent free to run commands unasked, some for a single turn: those are
-      # told to run no removal at all.
+      # nothing before the user approves. Any other agent is one the user
+      # opens (M182), maybe free to run commands unasked: its prompt tells
+      # it to run no removal at all.
       if handoff_plans_first; then
         act="Run that command only after I approve that one app, and never run more than one removal per approval. If a command needs my sudo password, give it to me to run myself."
       else
