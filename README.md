@@ -738,3 +738,5 @@ copies of the code that must each fail a test).
 
 MIT, see [LICENSE](LICENSE). Screen time started as a fork of
 [ax1g/quickshell-screentime-plugin](https://github.com/ax1g/quickshell-screentime-plugin).
+
+Releases on X: [@EpistoAI](https://x.com/EpistoAI)
