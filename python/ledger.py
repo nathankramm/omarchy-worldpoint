@@ -17,6 +17,7 @@ import os
 import time
 
 import names as names_
+import standins
 import units
 import walk
 
@@ -32,7 +33,7 @@ def swap_files():
     /proc/swaps or the WORLDPOINT_TEST_SWAPS file (tests); [] if unreadable.
     Under the test suite never this machine's own (M123): with no file
     named there are none."""
-    path = os.environ.get("WORLDPOINT_TEST_SWAPS") or SWAPS
+    path = standins.named("WORLDPOINT_TEST_SWAPS") or SWAPS
     if path == SWAPS and os.environ.get("WORLDPOINT_TESTING") == "1":
         return []
     try:

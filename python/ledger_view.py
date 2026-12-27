@@ -17,6 +17,11 @@ credit, and where the period's card has the app's row it is that row's own
 text, so the two never differ. "in front" stays in the file and leaves the
 page. A day recorded before 0.9.7 has no open minutes: the note says from
 when they were recorded, or that they were not yet, and none is made up.
+
+The tags overlap: an agent's "worked" is every minute it worked, beside
+the user too. What the rule gave it, the laptop on its own, is the app's
+`own` in the block (M195), and that is the figure "How much did my agents
+work?" gets: it adds up to the period's "agents" line.
 """
 
 import re
@@ -57,8 +62,18 @@ RAN_NOTE = "these overlap"
 MORE = "and {n} more"
 MORE_NOTE = "Ask lists them all"
 LINK = "Ledger ›"
-AGENTS_NONE = "No agent worked this {kind}."
+AGENTS_NONE = "No agent worked on its own this {kind}."
+# a day whose block is from before 1.0.3 holds no minute the rule gave an
+# agent: until the update has derived it again nothing is split by guess.
+# Some of a period's days: they are left out of the list, and it says so
+AGENTS_NOT_YET = "Each agent's own time is not worked out yet for this {kind}."
+AGENTS_SOME = (
+    "The list leaves out {days}: each agent's own time is not worked out there."
+)
 AGENT_NO_BUSY = "none"
+# the block version from which each app's `own` is kept (M195)
+OWN_FROM = 5
+OWN = ("agent", "busy")
 TITLE = "Ledger"
 NONE_YET = (
     "No ledger yet. It begins the first minute Worldpoint records with this version."
@@ -156,7 +171,40 @@ def how_text(how):
     return " · ".join(HOW_WORDS[h] for h in HOW_ORDER if h in how)
 
 
+def whole(value):
+    """A stored whole number above 0 (a version), else 0; never a bool."""
+    ok = isinstance(value, int) and not isinstance(value, bool) and value > 0
+    return value if ok else 0
+
+
+# The most one day's number may be (M250). 24 hours, the hour a day gains
+# as summer time ends and what a day begun in another zone can add (M243)
+# come to 51 hours: three days is past any day there is. A stored number
+# above it is no time. One in a damaged history was shown as a figure 290
+# digits long, and a larger one stopped every verb but the card.
+MOST_MS = 3 * 24 * 3600 * 1000
+
+
+def stored_ms(value):
+    """A stored time: whole milliseconds, none below 0 and no more than a
+    day can hold (M250), else 0; never a bool."""
+    ok = isinstance(value, int) and not isinstance(value, bool)
+    return value if ok and 0 < value <= MOST_MS else 0
+
+
+def clean_own(own):
+    """{"agent" | "busy": whole positive ms}: what the rule gave an app
+    with the laptop on its own (M195); nothing else."""
+    if not isinstance(own, dict):
+        return {}
+    return {
+        label: stored_ms(own.get(label)) for label in OWN if stored_ms(own.get(label))
+    }
+
+
 def sum_blocks(blocks):
+    """(each field's total, {key: [ms, how, tags, own]}): `own`, the agent
+    and busy minutes the rule gave the key (M195)."""
     out = {f: 0 for f in FIELDS}
     ran = {}
     for b in blocks:
@@ -166,14 +214,21 @@ def sum_blocks(blocks):
         for key, entry in (b.get("ran") or {}).items():
             if not isinstance(entry, dict):
                 continue
-            r = ran.setdefault(key, [0, set(), {}])
+            r = ran.setdefault(key, [0, set(), {}, {}])
             ms = entry.get("ms")
             r[0] += ms if isinstance(ms, int) and ms > 0 else 0
             r[1] |= {h for h in entry.get("how") or [] if h in HOW_WORDS}
             for tag, v in (entry.get("tags") or {}).items():
                 if tag in TAGS and isinstance(v, int) and v > 0:
                     r[2][tag] = r[2].get(tag, 0) + v
+            for label, v in clean_own(entry.get("own")).items():
+                r[3][label] = r[3].get(label, 0) + v
     return out, ran
+
+
+def own_kept(block):
+    """Whether a day's block keeps what the rule gave each app (M195)."""
+    return whole(block.get("v")) >= OWN_FROM
 
 
 def ran_keys(rec):
@@ -187,17 +242,20 @@ def ran_rows(ran, names):
     window, its unit, its player: M172): its keys' full time together, what
     they did."""
     by = {}
-    for key, (ms, how, tags) in ran.items():
+    for key, (ms, how, tags, own) in ran.items():
         if key in names.hidden or ms <= 0:
             continue
         app = names.group(key)
         row = by.setdefault(app, {"name": names.label(key), "app": app, "keys": [],
-                                  "ms": 0, "how": set(), "tags": {}})  # fmt: skip
+                                  "ms": 0, "how": set(), "tags": {},
+                                  "own": dict.fromkeys(OWN, 0)})  # fmt: skip
         row["keys"].append(key)
         row["ms"] += ms
         row["how"] |= how
         for tag, v in tags.items():
             row["tags"][tag] = row["tags"].get(tag, 0) + v
+        for label in OWN:
+            row["own"][label] += own.get(label, 0)
     rows = sorted(by.values(), key=lambda r: (-r["ms"], r["name"]))
     return [dict(r, keys=sorted(r["keys"]), how=sorted(r["how"]),
                  tags={t: r["tags"][t] for t in TAGS if r["tags"].get(t, 0) > 0})
@@ -316,8 +374,12 @@ def figures(hist, day_keys, kind, key, today_key, names, fmt, short_date):
         for k in day_keys
         if k <= today_key and k in hist["days"]
     ]
-    _, ran = sum_blocks([b for b in blocks if b])
+    blocks = [b for b in blocks if b]
+    _, ran = sum_blocks(blocks)
     rows = ran_rows(ran, names)
+    # a day whose block keeps no app's own minutes adds none to the agents
+    left_out = sum(1 for b in blocks if not own_kept(b))
+    unknown = worked_unknown(blocks, names)
     return {
         "schema": 1,
         "kind": kind,
@@ -343,20 +405,48 @@ def figures(hist, day_keys, kind, key, today_key, names, fmt, short_date):
             for r in rows
         ],
         "ran_note": RAN_NOTE if rows else "",
-        **agents_figures(rows, kind, fmt),
+        **agents_figures(rows, kind, fmt, left_out, left_out == len(blocks), unknown),
     }
 
 
-def agents_figures(rows, kind, fmt):
+def worked_unknown(blocks, names):
+    """The apps at work on a day whose block keeps no app's own minutes:
+    what the rule gave them there is not known, so none of them is said
+    to have worked only beside the user."""
+    return {
+        names.group(key)
+        for b in blocks
+        if not own_kept(b)
+        for key, entry in (b.get("ran") or {}).items()
+        if isinstance(entry, dict) and clean_tags(entry.get("tags")).get("worked")
+    }
+
+
+def days_text(n):
+    return f"{n} day{'' if n == 1 else 's'}"
+
+
+def agents_figures(rows, kind, fmt, left_out=0, none_kept=False, unknown=()):
     """ "How much did my agents work?" (run 8b-2c, M169): every app that
-    worked in the period, an agent by the rule's own label, with its worked
-    and its busy minutes (the busy work it started). Each list adds up to
-    its own shown total (M157); the period's "agents" and "busy" lines stay
-    the whole of both."""
-    agents = sorted((r for r in rows if r["tags"].get("worked", 0) > 0),
-                    key=lambda r: (-r["tags"]["worked"], r["name"]))  # fmt: skip
-    worked = [r["tags"]["worked"] for r in agents]
-    busy = [r["tags"].get("busy", 0) for r in agents]
+    worked in the period, an agent by the rule's own label, with the
+    minutes the rule gave it: worked, and busy (the busy work it started).
+    Only the laptop on its own (M195): a minute the agent worked beside the
+    user, or while something played, was theirs, and is in neither. So the
+    worked list adds up to the period's "agents" line, and each list to its
+    own shown total (M157); the "busy" line stays the whole of every
+    program's. An agent the rule gave no minute is named in `agents_beside`.
+    `left_out`: how many of the period's days keep no such minutes and so
+    add none, said in the note; `none_kept`: none does, so nothing is listed;
+    `unknown`: the apps at work on such a day, never named as beside."""
+    if left_out and none_kept:
+        return {"agents": [], "agents_worked_text": "", "agents_busy_text": "",
+                "agents_note": AGENTS_NOT_YET.format(kind=kind), "agents_beside": []}  # fmt: skip
+    none = AGENTS_SOME.format(days=days_text(left_out)) if left_out else ""
+    at_work = [r for r in rows if r["tags"].get("worked", 0) > 0]
+    agents = sorted((r for r in at_work if any(r["own"].values())),
+                    key=lambda r: (-r["own"]["agent"], r["name"]))  # fmt: skip
+    worked = [r["own"]["agent"] for r in agents]
+    busy = [r["own"]["busy"] for r in agents]
     worked_texts, _ = shown.texts(sum(worked), worked, fmt)
     busy_texts, _ = shown.texts(sum(busy), busy, fmt)
     return {
@@ -365,15 +455,20 @@ def agents_figures(rows, kind, fmt):
                 "name": r["name"],
                 "keys": r["keys"],
                 "worked_ms": w,
-                "worked_text": wt,
+                "worked_text": wt if w > 0 else AGENT_NO_BUSY,
                 "busy_ms": b,
                 "busy_text": bt if b > 0 else AGENT_NO_BUSY,
             }
             for r, w, wt, b, bt in zip(agents, worked, worked_texts, busy, busy_texts)
         ],
-        "agents_worked_text": fmt(sum(worked)) if agents else "",
+        "agents_worked_text": fmt(sum(worked)) if any(worked) else "",
         "agents_busy_text": fmt(sum(busy)) if any(busy) else "",
-        "agents_note": "" if agents else AGENTS_NONE.format(kind=kind),
+        "agents_note": none or ("" if agents else AGENTS_NONE.format(kind=kind)),
+        "agents_beside": sorted(
+            r["name"]
+            for r in at_work
+            if not any(r["own"].values()) and r["app"] not in unknown
+        ),
     }
 
 
@@ -381,19 +476,28 @@ def clean_tags(tags):
     """{tag: whole positive ms} for the known tags; nothing else."""
     if not isinstance(tags, dict):
         return {}
-    return {t: v for t, v in tags.items()
-            if t in TAGS and isinstance(v, int) and not isinstance(v, bool) and v > 0}  # fmt: skip
+    return {t: stored_ms(v) for t, v in tags.items() if t in TAGS and stored_ms(v)}
+
+
+def how_words(how):
+    """The known words of an app's `how`, in the order written. Asked only
+    of a string: a list or an object among them is no word, and asking a
+    table for one raises."""
+    if not isinstance(how, list):
+        return []
+    return [h for h in how if isinstance(h, str) and h in HOW_WORDS]
 
 
 def clean_block(block):
     """A stored ledger block, kept only as far as it is well-formed: whole
-    non-negative ms for every field, each app's ms and its words."""
+    non-negative ms for every field, each app's ms and its words, none
+    more than a day can hold (M250), and the version it was derived at
+    (0: none it says)."""
     if not isinstance(block, dict):
         return None
     out = {}
     for f in FIELDS:
-        v = block.get(f)
-        out[f] = v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+        out[f] = stored_ms(block.get(f))
     for group, parts in GROUPS.items():
         # one meaning of Active (M164): a block written before 0.9.8 counted
         # agents and busy in it, and had no `own`
@@ -403,23 +507,25 @@ def clean_block(block):
     for key, entry in raw.items() if isinstance(raw, dict) else ():
         if not (isinstance(key, str) and key and isinstance(entry, dict)):
             continue
-        ms = entry.get("ms")
-        how = entry.get("how")
-        if isinstance(ms, int) and not isinstance(ms, bool) and ms > 0:
+        ms = stored_ms(entry.get("ms"))
+        if ms:
             ran[key] = {
                 "ms": ms,
-                "how": [h for h in how if h in HOW_WORDS]
-                if isinstance(how, list)
-                else [],
+                "how": how_words(entry.get("how")),
                 "tags": clean_tags(entry.get("tags")),
             }
+            mine = clean_own(entry.get("own"))
+            if mine:
+                ran[key]["own"] = mine
     out["ran"] = ran
+    out["v"] = whole(block.get("v"))
     # M162: how far the open windows were recorded; absent: not at all
     reach = block.get("open_from")
     if reach == "" or (isinstance(reach, str) and CLOCK_RE.match(reach)):
         out["open_from"] = reach
     out["partial"] = block.get("partial") is True
-    if out["partial"] and CLOCK_RE.match(block.get("from") or ""):
-        out["from"] = block["from"]
+    since = block.get("from")
+    if out["partial"] and isinstance(since, str) and CLOCK_RE.match(since):
+        out["from"] = since
     out["rule"] = block.get("rule") if isinstance(block.get("rule"), int) else 0
     return out

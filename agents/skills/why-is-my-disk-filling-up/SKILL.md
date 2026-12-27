@@ -60,7 +60,8 @@ say so in those words. Never fill the gap, and never measure it yourself.
    was used are two facts. Say them side by side. Never say one caused the
    other, even when the folder belongs to that app.
 2. **The forecast is Worldpoint's, as written**, range and all; say so when
-   there is too little history for one.
+   there is too little history for one. Where the Trend row's `note` says
+   "with big changes" or "without big changes", say that with the rate.
 3. **What grew is what Worldpoint saw grow:** the big changes in `trend`
    and the "Grown this week" table. A large folder is not a growing one:
    do not name the biggest row as the reason.

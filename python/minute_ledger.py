@@ -45,7 +45,8 @@ files, puts what the old shell saw after its last tick into the minute it
 stopped in, and goes on as if the two were one shell. Only while the day
 files are as that state last wrote them: anything written since holds it
 already, and no run is ever written twice. A shell that is killed leaves
-none: its minutes since the last write stay Not recorded.
+none: its minutes since the last write stay Not recorded, before a boot
+too, where nothing says how long it ran (M242: a checkpoint's length).
 
 THE LEDGER: ~/.config/omarchy/worldpoint/ledger/<YYYY-MM-DD>.json, 0600 in a
 0700 folder: {schema 1, day, tz, rule, busy_cpu_s, busy_bytes, start, end,
@@ -62,9 +63,20 @@ window or media titles, URLs, paths, command lines, log contents, keys.
 
 A minute is final once nothing can change it: BRIDGE_S after it ends
 (the input tail and the agent bridge look that far ahead).
+
+THE CLOCK SET BACK (M201). A ledger can come to stand ahead of the clock:
+the date set ahead by mistake and put right, a hardware clock that runs
+ahead until the network corrects it. Minutes nobody observed that stand
+ahead of the clock are taken back, with all that follows them, and the
+tick records again from the present minute. Minutes a tick did observe
+are waited for, for up to an hour (WAIT_S) and never past the end of the
+stretch being recorded; the notice says when recording starts again. A
+day file that loses a minute is kept as it was beside itself
+(<day>.json.ahead-<time>): renamed or linked, never deleted.
 """
 
 import argparse
+import contextlib
 import datetime
 import fcntl
 import json
@@ -84,8 +96,12 @@ SCHEMA = 1
 # history.json's ledger blocks: 2 adds each app's tags and the open windows'
 # reach (M162); 3 counts only by you and playing as Active, the card's time,
 # and adds `own` (M164); the first tick after an update derives every older
-# day again; 4 reads every day by today's N and M (M177: M tuned on real nights)
-BLOCK_VERSION = 4
+# day again; 4 reads every day by today's N and M (M177: M tuned on real nights);
+# 5 adds each app's `own`: the agent and busy minutes the rule gave it (M195);
+# 6 holds nothing new: a day is read in the zone it was recorded in (M243),
+# which arrived after 5 and changes what a day's record is, so a day a tree
+# in between derived is derived once more (M288)
+BLOCK_VERSION = 6
 OBSERVED = ("by_you", "playing", "agent", "busy", "idle")
 CHECKPOINT_S = 900
 GAP_S = 150  # a tick later than this: the minutes between were not observed
@@ -97,6 +113,21 @@ STATE_VERSION = 2
 # what a state or a hand-over with a wrong value in it raises somewhere
 SPOILED = (KeyError, TypeError, ValueError, AttributeError, IndexError, ArithmeticError)
 HISTORY_SCHEMA = 2
+# minutes no tick observed: a gap's own (synth). Every other label was seen
+SYNTHETIC = ("not_recorded", "asleep")
+# the ledger may stand this far past the minute a tick observes with no
+# clock set back: a hand-over's own minute, taken up within that minute
+AHEAD_S = 2 * minutes.MINUTE
+# minutes seen under a clock that is proven to have run ahead are waited
+# for this long, the ones in the stretch a tick was recording
+WAIT_S = 3600
+# M276: the ticks in a row that must find the clock behind the ledger
+# before anything is taken back. One reading of a clock proves nothing
+BEHIND = 3
+AHEAD = "ahead"  # a day file set aside: <day>.json.ahead-<time>
+CLOCK_BACK = "The clock was set back: recording starts again at {at}."
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")  # fmt: skip
 PAUSED = "Screen time is paused"
 ANOTHER_SHELL = "Another copy of the shell is recording: this one saves nothing."
 NO_INPUT = (
@@ -143,8 +174,46 @@ def tz_name():
         return time.strftime("%Z")
 
 
+# M243: the zone a day is being read in: its own, the one its file names.
+# None: the laptop's zone now, which is every minute as it is recorded
+ZONE = None
+
+
+def zone_named(name):
+    """The zone a day file names, or None for the laptop's own: when that is
+    the one named, and when the system knows no zone by the name (a laptop
+    with no /etc/localtime link names its days by an abbreviation)."""
+    if not isinstance(name, str) or not name or name == tz_name():
+        return None
+    import zoneinfo
+
+    try:
+        return zoneinfo.ZoneInfo(name)
+    except (KeyError, ValueError, OSError):
+        return None
+
+
+@contextlib.contextmanager
+def in_zone(name):
+    """Read a day in the zone it was recorded in (M243): its hours, its
+    midnight and its clock times are that zone's, wherever the laptop is
+    when the day is derived or checked again."""
+    global ZONE
+    before, ZONE = ZONE, zone_named(name)
+    try:
+        yield
+    finally:
+        ZONE = before
+
+
 def local(t):
-    return datetime.datetime.fromtimestamp(t, datetime.UTC).astimezone()
+    return datetime.datetime.fromtimestamp(t, datetime.UTC).astimezone(ZONE)
+
+
+def midnight_at(date):
+    """The epoch of the midnight a date begins at, in the zone in force."""
+    at = datetime.datetime(date.year, date.month, date.day, tzinfo=ZONE)
+    return int((at if ZONE else at.astimezone()).timestamp())
 
 
 def day_of(t):
@@ -159,15 +228,22 @@ def clock_text(t):
     return local(t).strftime("%H:%M")
 
 
+def when_text(t, now):
+    """A time to come as the card says it: the hour and minute, and the
+    day when that is not today's (M276: a wait can last past midnight)."""
+    at = local(t)
+    if at.date() == local(now).date():
+        return clock_text(t)
+    return f"{clock_text(t)} on {MONTHS[at.month - 1]} {at.day}"
+
+
 def next_midnight(t):
     """The epoch of the local midnight after t (23, 24 or 25 hours on)."""
-    d = local(t).date() + datetime.timedelta(days=1)
-    return int(datetime.datetime(d.year, d.month, d.day).astimezone().timestamp())
+    return midnight_at(local(t).date() + datetime.timedelta(days=1))
 
 
 def midnight_of(day):
-    d = datetime.date.fromisoformat(day)
-    return int(datetime.datetime(d.year, d.month, d.day).astimezone().timestamp())
+    return midnight_at(datetime.date.fromisoformat(day))
 
 
 def floor_minute(t):
@@ -228,9 +304,10 @@ def day_files():
 
 def load_day(day):
     """A day file, or None for one that cannot be worked with: no JSON,
-    another schema, or a run with a value the code would stop on (M176)."""
+    another schema, or a run with a value the code would stop on (M176),
+    or such a value beside the runs (M245: its day, start, end or clock)."""
     doc = read_json(day_path(day))
-    if not doc or doc.get("schema") != SCHEMA or not ledger_shape.day_runs_ok(doc):
+    if not doc or doc.get("schema") != SCHEMA or not ledger_shape.day_ok(doc, day):
         return None
     return as_today(doc)
 
@@ -325,16 +402,19 @@ def record_of(runs, first=None):
     """A history.json day record (schema 2) from a day's runs alone: {total,
     apps, hours} are the Active credit (by you and playing, M164); `ledger`
     the day's accounting (ms), `own` the minutes on its own, and every
-    app's full time with what it did. `first`: the minute the day began,
-    when that is after its midnight (the ledger's first day): the day is
-    partial, and says from when (M155)."""
-    totals, apps, ran = minutes.summary(runs)
+    app's full time with what it did, and under its own `own` the agent
+    and busy minutes the rule gave it (M195). `first`: the minute the day
+    began, when that is after its midnight (the ledger's first day): the
+    day is partial, and says from when (M155)."""
+    totals, apps, ran, given = minutes.summary(runs)
     hours = run_hour_ms(runs)
     block = {k: totals[k] for k in ("awake", "active", "own") + minutes.LABELS}
     block["rule"] = minutes.RULE
     block["v"] = BLOCK_VERSION
     block["ran"] = {k: {"ms": v[0], "how": v[1], "tags": dict(sorted(v[2].items()))}
                     for k, v in sorted(ran.items())}  # fmt: skip
+    for k, mine in given.items():
+        block["ran"][k]["own"] = dict(sorted(mine.items()))
     reach = open_reach(runs)
     if reach is not None:
         block["open_from"] = reach
@@ -386,7 +466,12 @@ def late_start(day, start):
 
 
 def record_of_doc(doc):
-    return record_of(working_runs(doc), late_start(doc.get("day"), doc.get("start")))
+    """A day file's record, in the day's own zone (M243): the same record
+    wherever the laptop is when it is derived."""
+    with in_zone(doc.get("tz")):
+        return record_of(
+            working_runs(doc), late_start(doc.get("day"), doc.get("start"))
+        )
 
 
 # ---- the tick -------------------------------------------------------------------
@@ -397,20 +482,34 @@ def blank_state():
             "input": {"since": None, "spans": []}, "changes": {}, "acc": {},
             "pending": [], "next": None, "day": None, "start": None, "open": None,
             "unwritten": [], "closing": [], "written": 0, "rebuilt": 0,
-            "last_apps": None, "capped": [], "seen": None}  # fmt: skip
+            "last_apps": None, "capped": [], "seen": None, "wait": None,
+            "jump": None}  # fmt: skip
+
+
+def blank_acc(m):
+    return {"m": m, "front": {}, "playing": {}, "locked": False,
+            "busy": {}, "agent_bytes": {}, "open": None}  # fmt: skip
 
 
 def acc_minute(state, m):
     key = str(m)
     if key not in state["acc"]:
-        state["acc"][key] = {"m": m, "front": {}, "playing": {}, "locked": False,
-                             "busy": {}, "agent_bytes": {}, "open": None}  # fmt: skip
+        state["acc"][key] = blank_acc(m)
     return state["acc"][key]
 
 
-def observe_into(state, m, inp, busy, agent_bytes):
-    """This tick's observations into minute m's accumulator."""
+def observe_into(state, m, inp, busy, agent_bytes, paused=False):
+    """This tick's observations into minute m's accumulator. A paused
+    minute keeps none of them, from here on and whatever pause.json says
+    later (M246): the state waits a tick or more for the label, and a clean
+    stop writes it to disk."""
     a = acc_minute(state, m)
+    if paused or a.get("paused") is True:
+        told = a.get("open") is not None or isinstance(inp.get("open"), list)
+        state["acc"][str(m)] = dict(
+            blank_acc(m), paused=True, open=[] if told else None
+        )
+        return
     for k, ms in (inp.get("front") or {}).items():
         # the tracker's own key, exactly: names.json renames by it, and every
         # place that shows it fences it (AGENTS.md, Data safety)
@@ -434,22 +533,24 @@ def observe_into(state, m, inp, busy, agent_bytes):
         a["agent_bytes"][agent] = a["agent_bytes"].get(agent, 0) + data
 
 
-def steam_key(cls, title):
-    """A Steam game's key as the tracker keys it in front (M165): a numeric
-    id's manifest title, else the id; a slug's window title, else the slug
-    (python/resolve_app.py, then the tracker's canonical name)."""
+def steam_key(cls):
+    """A Steam window's key as the tracker keys it in front (M165): a
+    library game's name from its manifest, else the id
+    (python/resolve_app.py, then the tracker's canonical name). Never the
+    window's title (M198)."""
     import resolve_app
 
+    name = cls
     if resolve_app._steam_class_appid(cls) is not None:
         name = resolve_app.steam_title_for_class(cls) or cls
-    else:
-        name = title.strip() or cls
     return resolve_app.BROWSER_BINARY_TO_APP.get(name, name)
 
 
 def steam_keys(windows, ignored):
-    """The keys of a minute's Steam windows, [class, title] pairs from the
-    tracker, an ignored one left out by its name as the tracker would."""
+    """The keys of a minute's Steam windows, [class, ""] pairs from the
+    tracker, an ignored one left out by its name as the tracker would. A
+    Service started before 1.0.3 still hands a title in the second place:
+    it is never used (M198)."""
     if not isinstance(windows, list) or not windows:
         return set()
     ignored = {i for i in ignored or () if isinstance(i, str)}
@@ -462,27 +563,35 @@ def steam_keys(windows, ignored):
             continue
         if not cls.lower().startswith("steam_app_"):
             continue
-        key = steam_key(cls, title)
+        key = steam_key(cls)
         if key.strip().lower() not in ignored and cls.lower() not in ignored:
             keys.add(key)
     return keys
 
 
-def apply_edges(state, inp, wall):
+def apply_edges(state, inp, wall, proven):
     """The idle monitor's changes as input spans: active from the input that
     woke it to BRIDGE_S before it went idle (nothing after the last input).
     A monitor that only reads as not idle, with no change seen (a shell
     that just started, a laptop that just woke), proves no input yet
     (M179): its span begins `assumed`, and counts only once it outlasts
-    the 5 minutes any monitor takes to go idle."""
+    the 5 minutes any monitor takes to go idle. A going idle that never
+    arrived (M277: it went with a tick that gave no answer) shows in what
+    did: the monitor active again, or idle now, with a span still open.
+    That span ends where it was last proven: at `proven`, the last tick
+    that answered and saw the monitor active."""
     box = state["input"]
     for t_ms, idle in sorted(inp.get("idle_edges") or [], key=lambda e: e[0]):
         t = t_ms / 1000
-        if not idle and box["since"] is None:
+        if idle and box["since"] is not None:
+            close_span(box, t)
+        elif not idle:
+            if box["since"] is not None:
+                close_span(box, min(proven, t))
             box["since"] = t
             box["assumed"] = False
-        elif idle and box["since"] is not None:
-            close_span(box, t)
+    if inp.get("idle_now") is True and box["since"] is not None:
+        close_span(box, min(proven, wall))
     if not inp.get("idle_now", True) and box["since"] is None:
         box["since"] = wall
         box["assumed"] = True
@@ -531,6 +640,13 @@ def working_at(state, m):
 
 def raw_of(state, a, input_only, paused):
     m = a["m"]
+    if a.get("paused") is True or paused(m):
+        # M246: while Paused only that is kept, in the minutes waiting for
+        # their label too (whether its windows were told stays: a run's
+        # minutes all were, or none, M162)
+        return {"m": m, "front": {}, "playing": {}, "locked": False, "busy": [],
+                "agent_io": {}, "paused": True, "input": True if input_only else None,
+                "open": None if a.get("open") is None else []}  # fmt: skip
     busy = [[n, v[0], v[1]] for n, v in a["busy"].items()]
     agent_io = {}
     logged = {
@@ -541,19 +657,39 @@ def raw_of(state, a, input_only, paused):
     for agent in set(a["agent_bytes"]) | logged:
         agent_io[agent] = [agent in logged, a["agent_bytes"].get(agent, 0) > 0]
     return {"m": m, "front": a["front"], "playing": a["playing"], "locked": a["locked"],
-            "busy": busy, "agent_io": agent_io, "paused": paused(m),
+            "busy": busy, "agent_io": agent_io, "paused": False,
             "input": True if input_only else None, "open": a.get("open")}  # fmt: skip
 
 
-def paused_at(pause):
-    def paused(m):
-        if not pause:
-            return False
-        return m + 60 > pause["since"] and (
-            pause["until"] is None or m < pause["until"]
-        )
+def keep_paused_blank(state):
+    """M246: a paused minute waiting for its label holds nothing, in a
+    state a tick before 1.0.3 returned too: that one kept what was seen
+    until the label was given, up to six minutes on."""
+    for raw in state["pending"]:
+        if raw.get("paused") is True:
+            raw.update(front={}, playing={}, locked=False, busy=[], agent_io={},
+                       open=None if raw.get("open") is None else [])  # fmt: skip
 
-    return paused
+
+def pause_touches(pause, start, end):
+    """Whether Pause was on at any moment of [start, end)."""
+    if not pause:
+        return False
+    return pause["since"] < end and (pause["until"] is None or pause["until"] > start)
+
+
+def paused_at(pause):
+    return lambda m: pause_touches(pause, m, m + minutes.MINUTE)
+
+
+def seen_paused(pause, since, m):
+    """Whether what a tick observes into minute m is a paused stretch's
+    (M246): Pause covers part of the minute, or part of what the tracker
+    had seen before it. The tracker hands over all it saw since the tick
+    before (`since`), and after a sleep or a tick with no answer that is
+    more than the minute: an app in front while paused would be kept under
+    a minute Pause never covered."""
+    return pause_touches(pause, min(since, m), m + minutes.MINUTE)
 
 
 def finalize(state, wall, out, upto=None):
@@ -565,6 +701,13 @@ def finalize(state, wall, out, upto=None):
     for raw in state["pending"]:
         if raw["m"] > limit:
             keep.append(raw)
+            continue
+        if raw.get("blank"):
+            # M277: a minute nobody saw, waiting in its place
+            mark = raw.get("placed") is True
+            append_minute(
+                state, minutes.blank_minute(raw["m"], raw["blank"], mark), out
+            )
             continue
         you = raw.get("input") is not None and minutes.overlaps(spans, raw["m"])
         working = {
@@ -730,25 +873,38 @@ def write_day(doc, record, unreadable, out):
     out["records"][doc["day"]] = record
 
 
-def synth(state, start, end, asleep_s, out, off_until=None, awake_until=None):
+def synth(state, start, end, asleep_s, out, off_until=None, awake_until=None, still=0):
     """Minutes nothing observed, [start, end): asleep or off by the boot clock
     and the boot time; the rest awake but not recorded, placed at the gap's
     start (plan §2.5) and marked placed when sleep shares the gap. Before a
     boot (`off_until`), the laptop was awake for as long as the ledger was
     still being written (`awake_until`, M178): those minutes are Not
-    recorded, never asleep, and only from there to the boot is it off."""
+    recorded, never asleep. A shell that was killed may have run on for
+    `still` seconds after that write with nothing to show for it (M242):
+    nobody knows, so those minutes read Not recorded too, never past the
+    boot, and only from there to the boot is it off."""
+    blanks = unseen(start, end, asleep_s, off_until, awake_until, still)
+    for m, label, mark in blanks:
+        append_minute(state, minutes.blank_minute(m, label, mark), out)
+
+
+def unseen(start, end, asleep_s, off_until=None, awake_until=None, still=0):
+    """The minutes of [start, end) as `synth` labels them: (minute, label,
+    whether it was placed), in order."""
     if end <= start:
-        return
+        return []
     total = (end - start) // 60
     seen = off = 0
     if off_until is not None:
+        before_boot = max(0, min(total, (floor_minute(off_until) - start) // 60))
         if awake_until is not None:
-            seen = max(0, min(total, (floor_minute(awake_until) - start) // 60))
-        off = max(0, min(total, (floor_minute(off_until) - start) // 60) - seen)
+            written = (floor_minute(awake_until) - start) // 60
+            seen = max(0, min(total, written), min(before_boot, written + still // 60))
+        off = max(0, before_boot - seen)
     asleep = min(total - seen - off, max(0, round(asleep_s / 60)))
     awake = total - seen - off - asleep
     placed = awake > 0 and asleep > 0
-    m = start
+    out, m = [], start
     for label, count, mark in (
         ("not_recorded", seen, False),
         ("asleep", off, False),
@@ -756,8 +912,27 @@ def synth(state, start, end, asleep_s, out, off_until=None, awake_until=None):
         ("asleep", asleep, False),
     ):
         for _ in range(count):
-            append_minute(state, minutes.blank_minute(m, label, mark), out)
+            out.append((m, label, mark))
             m += 60
+    return out
+
+
+def wait_unseen(state, upto, asleep_s, input_only, pause):
+    """M188, M277: the minutes before `upto` that nobody observed, between
+    two ticks no gap apart (a tick with no answer, a lid shut for a
+    minute, a small step of the clock, a shell that stopped a minute on).
+    They wait for their labels in their place, like the minutes around
+    them: asleep by the boot clock, else Not recorded, and nobody's
+    either way. Nothing before them is labelled early: the keyboard is
+    not taken to have stopped, and only the monitor says that it did."""
+    take_acc(state, None, input_only, pause)
+    for m, label, mark in unseen(state["next"], upto, asleep_s):
+        state["pending"].append(
+            {"m": m, "blank": label, "placed": mark, "front": {}, "playing": {},
+             "locked": False, "busy": [], "agent_io": {}, "paused": False,
+             "input": None, "open": None}
+        )  # fmt: skip
+    state["next"] = max(state["next"], upto)
 
 
 def recover(state, now, out, rest=None):
@@ -765,8 +940,8 @@ def recover(state, now, out, rest=None):
     ledger's first day begins at its first minute: nothing counted before
     it is part of it (M155). `rest`: a hand-over the day files have moved
     on from, with what it takes to label its minutes (M178)."""
-    days = day_files()
     home = floor_minute(now["wall"]) - 60
+    days = day_files()
     if not days:
         state["next"] = home
         today = day_of(home)
@@ -791,7 +966,21 @@ def recover(state, now, out, rest=None):
     state["next"] = last_end
     if rest is not None:
         take_rest(state, rest, home, now["wall"], out)
-    gap(state, clock, now, state["next"], home, out)
+    if state["next"] - home > AHEAD_S:
+        # M276: the day files stand ahead of the clock. A first tick takes
+        # nothing back: the clock it reads may be the wrong one (a start
+        # before the network has set it). The time since the last write is
+        # filled when the clock has come round, as it would be here
+        state["wait"] = {"since": clock, "still": CHECKPOINT_S, "ticks": 0}
+    if home <= state["next"]:
+        return
+    # M242: the shell that wrote this file left no word of its end. It
+    # writes at least every CHECKPOINT_S, so it ran no longer than that
+    gap(state, clock, now, state["next"], home, out, still=CHECKPOINT_S)
+    # the minutes up to here are filled in, and the next one goes after
+    # them, as after a gap in a running shell: a state that says otherwise
+    # is refused when it comes back as a hand-over (M247)
+    state["next"] = home
 
 
 def take_rest(state, rest, home, wall, out):
@@ -804,7 +993,7 @@ def take_rest(state, rest, home, wall, out):
     files end, and none the stopped shell did not see."""
     left, input_only, pause = rest
     old = json.loads(json.dumps(left["state"]))
-    take_left(old, left)
+    take_left(old, left, pause)
     close_input_at(old, old["last"]["wall"])
     take_acc(old, None, input_only, pause)
     kept, m = [], state["next"]
@@ -820,17 +1009,257 @@ def take_rest(state, rest, home, wall, out):
     state["next"] = m
 
 
-def gap(state, last, now, start, end, out):
-    """The minutes [start, end) no tick observed, from the clocks."""
+def away_s(last, now):
+    """The seconds between two readings of one boot's clocks in which the
+    laptop was not awake: asleep (the boot clock ran, the awake one did
+    not), or never lived at all, the wall clock having been set ahead
+    (M201: a hardware clock that was behind, a dead clock battery). A
+    wall clock set back takes nothing off."""
+    lived = now["boot"] - last["boot"]
+    asleep = lived - (now["mono"] - last["mono"])
+    wall = last.get("wall")
+    skipped = now["wall"] - wall - lived if isinstance(wall, (int, float)) else 0.0
+    return max(0.0, asleep) + max(0.0, skipped)
+
+
+def gap(state, last, now, start, end, out, still=0):
+    """The minutes [start, end) no tick observed, from the clocks. `still`:
+    how long the shell before a boot may have run on after `last`."""
     if end <= start:
         return
     if last.get("boot_id") and last.get("boot_id") == now.get("boot_id"):
-        asleep = max(0.0, (now["boot"] - last["boot"]) - (now["mono"] - last["mono"]))
-        synth(state, start, end, asleep, out)
+        synth(state, start, end, away_s(last, now), out)
+        note_jump(state, last, now)
     else:
         since_boot = max(0.0, now.get("boot", 0) - now.get("mono", 0))
         synth(state, start, end, since_boot, out, off_until=now.get("btime") or None,
-              awake_until=last.get("wall"))  # fmt: skip
+              awake_until=last.get("wall"), still=still)  # fmt: skip
+
+
+# ---- the clock set back (M201, M276) ---------------------------------------------
+
+
+def note_jump(state, last, now):
+    """The wall clock went ahead of the boot clock between two readings of
+    one boot: remembered with where the clock stood before, by the boot
+    clock (M276). The first such step of a boot is kept: everything
+    written since rests on it."""
+    wall = last.get("wall")
+    if isinstance(wall, bool) or not isinstance(wall, (int, float)):
+        return
+    skipped = now["wall"] - wall - (now["boot"] - last["boot"])
+    held = state.get("jump") or {}
+    if skipped > JUMP_S and held.get("boot_id") != now["boot_id"]:
+        state["jump"] = {"boot_id": now["boot_id"], "offset": wall - last["boot"]}
+
+
+def proven_ahead(state, now):
+    """Whether the boot clock proves that the clock ran ahead (M276): this
+    boot's wall clock went ahead and is back where it was before, within
+    JUMP_S. Every minute written since that step is dated in a time that
+    has not come. Nothing else tells a clock that ran ahead from one that
+    is behind now."""
+    jump = state.get("jump")
+    if not jump or jump["boot_id"] != now.get("boot_id"):
+        return False
+    return abs(now["wall"] - now["boot"] - jump["offset"]) <= JUMP_S
+
+
+def observed_run(run):
+    return run["label"] not in SYNTHETIC
+
+
+def cut_point(runs, home):
+    """Where runs written under a clock that ran ahead are cut: the first
+    minute from `home` on that nobody observed, a gap's own; with none
+    within WAIT_S, the end of the run that holds `home`, which is the
+    stretch a tick was recording (a run never crosses an hour). None when
+    no run reaches past `home`: nothing stands ahead."""
+    ahead = [r for r in runs if r["t1"] > home]
+    if not ahead:
+        return None
+    seen_to = home
+    for run in ahead:
+        if not observed_run(run):
+            break
+        seen_to = run["t1"]
+    return seen_to if seen_to - home <= WAIT_S else ahead[0]["t1"]
+
+
+def unobserved_end(runs, home):
+    """Where the ledger's end that nobody observed begins (M276): after the
+    last minute a tick observed, and never before `home`. None when the
+    ledger ends in a minute a tick observed, or does not reach past
+    `home`: there is nothing to take back."""
+    seen = [r["t1"] for r in runs if observed_run(r)]
+    cut = max([home, *seen])
+    return cut if any(r["t1"] > cut for r in runs) else None
+
+
+def awake_before(runs, cut, most):
+    """The cut moved back over up to `most` minutes nobody observed: the
+    laptop is known to have been awake that long just before, so they
+    read Not recorded, never asleep. Never over a minute a tick observed."""
+    for run in reversed([r for r in runs if r["t0"] < cut]):
+        if most <= 0 or observed_run(run):
+            break
+        take = min(most, (min(run["t1"], cut) - run["t0"]) // minutes.MINUTE)
+        cut, most = min(run["t1"], cut) - take * minutes.MINUTE, most - take
+        if cut > run["t0"]:
+            break
+    return cut
+
+
+def observed_from(runs, t):
+    """The minutes of `runs` at or after `t` that a tick observed."""
+    return sum(
+        (r["t1"] - max(r["t0"], t)) // minutes.MINUTE
+        for r in runs
+        if r["t1"] > t and observed_run(r)
+    )
+
+
+def stored_runs(doc):
+    """A day file's runs as they are stored, the open one last."""
+    runs = list(doc.get("runs") or [])
+    return runs + [doc["open"]] if isinstance(doc.get("open"), dict) else runs
+
+
+def cut_doc(doc, cut, out):
+    """A day file with everything from minute `cut` on taken out and the
+    day open again. The run `cut` falls in is one nobody observed (it has
+    no credit to divide), by where a cut can fall."""
+    kept = [r for r in stored_runs(doc) if r["t1"] <= cut]
+    kept += [
+        dict(r, t1=cut, to=clock_text(cut))
+        for r in stored_runs(doc)
+        if r["t0"] < cut < r["t1"]
+    ]
+    return dict(doc, runs=kept, open=None, end=None, clock=out["clock"])
+
+
+def awake_since(since, now):
+    """The minutes the laptop has been awake since recording stopped, by
+    the clock no change of the date moves. Across a start, since that
+    start: before it nothing is known."""
+    if since.get("boot_id") and since.get("boot_id") == now.get("boot_id"):
+        return max(0, round((now["mono"] - since["mono"]) / minutes.MINUTE))
+    return max(0, round(now.get("mono", 0) / minutes.MINUTE))
+
+
+def stands_ahead(home, proven, awake):
+    """What the day files hold ahead of the clock that may be taken back
+    (M276): (the day files to set aside whole, newest first; the file to
+    cut with where, or None). When the boot clock proved that the clock
+    ran ahead (`proven`), what was written under it; else only what
+    nobody observed at the ledger's end, a gap's fill for a time that has
+    not come. Never a minute a tick observed under a clock that may have
+    been right, nor a day file that holds one. By the minutes they hold,
+    never by their names: a day file is named in the zone it was begun
+    in, and a journey west is no clock set back. A file that cannot be
+    read is not judged here: the write that meets it sets it aside.
+    `awake`: how long the laptop is known to have been up before now."""
+    docs = []
+    for day in reversed(day_files()):
+        doc = load_day(day)
+        if doc is None:
+            continue
+        docs.insert(0, doc)
+        if (doc.get("start") or 0) <= home:
+            break
+    runs = [r for doc in docs for r in stored_runs(doc)]
+    cut = cut_point(runs, home) if proven else unobserved_end(runs, home)
+    if cut is None or all(r["t1"] <= cut for r in runs):
+        return [], None
+    held = [d for d in docs if (d.get("start") or 0) < cut]
+    if held:
+        mine = stored_runs(held[-1])
+        cut = awake_before(mine, cut, observed_from(runs, cut) + awake)
+    later = [d["day"] for d in reversed(docs) if (d.get("start") or 0) >= cut]
+    held = [d for d in docs if (d.get("start") or 0) < cut]
+    if not held or all(r["t1"] <= cut for r in stored_runs(held[-1])):
+        return later, None
+    return later, (held[-1], cut)
+
+
+def take_back(home, out, proven, awake):
+    """The day files' minutes that stand ahead of the clock and may be
+    taken back (`stands_ahead`): whether anything changed. Only the shell
+    that owns the ledger, under the lock. A file that loses a minute is
+    kept as it was beside itself: a later day's renamed, today's linked
+    before it is rewritten. No record is handed back for a day set aside
+    (M276): history.json keeps the one it has until that day comes and
+    the tick writes it, and a day with nothing in it is no day the
+    archive takes (M244)."""
+    if not out.get("may_write") or not day_files():
+        return False
+    with Lock() as held:
+        if not held:
+            return False
+        later, cut = stands_ahead(home, proven, awake)
+        if not later and cut is None:
+            return False
+        when = int(out["clock"]["wall"])
+        for day in later:
+            os.replace(day_path(day), f"{day_path(day)}.{AHEAD}-{when}")
+        if cut is not None:
+            doc = cut_doc(*cut, out)
+            path = day_path(doc["day"])
+            try:
+                os.link(path, f"{path}.{AHEAD}-{when}")
+            except FileExistsError:
+                pass  # the same second's: this file as it was is kept already
+            write_json(path, doc)
+            out["records"][doc["day"]] = record_of_doc(doc)
+        out["wrote"] = True
+        return True
+
+
+def clock_waited_for(state, last, now, home, out, new_shell):
+    """The ledger against the clock, each tick (M201, M276): the state to
+    carry on with. While the ledger stands ahead the tick waits, and the
+    state says since when (`wait`): the reading recording stopped at,
+    from which the time until the clock has come round is filled. One
+    reading of a clock proves nothing: only once BEHIND ticks in a row
+    have found it behind, none of them a shell's first, is anything
+    taken back."""
+    if state["next"] <= home:
+        state["wait"] = None
+        return state
+    wait = state.get("wait")
+    if wait is None and state["next"] - home <= AHEAD_S:
+        return state
+    wait = wait or {"since": last, "still": 0, "ticks": 0}
+    wait["ticks"] = 1 if new_shell else wait["ticks"] + 1
+    state["wait"] = wait
+    if wait["ticks"] < BEHIND or state["next"] - home <= AHEAD_S:
+        return state
+    return set_back(state, now, home, out)
+
+
+def set_back(state, now, home, out):
+    """The clock has stood behind the ledger for BEHIND ticks: what may be
+    taken back is, once everything this state holds is in the day files;
+    then the tick begins again from them, as a new shell does. With
+    nothing to take back (minutes a tick observed, and no proof that the
+    clock ran ahead) the tick waits on and writes nothing. One that
+    cannot write this minute (the lock held, another shell's ledger)
+    waits too, and tries again."""
+    proven = proven_ahead(state, now)
+    awake = awake_since(state["wait"]["since"], now)
+    if stands_ahead(home, proven, awake) == ([], None):
+        return state
+    if state["pending"] or state["acc"] or not out.get("may_write"):
+        return state
+    flush(state, out, checkpoint=True)
+    if state["unwritten"] or state["closing"]:
+        return state
+    if not take_back(home, out, proven, awake):
+        return state
+    fresh = dict(blank_state(), counters=state["counters"], rebuilt=state["rebuilt"],
+                 last_apps=state["last_apps"], capped=state["capped"])  # fmt: skip
+    recover(fresh, now, out)
+    return fresh
 
 
 def scan_stores(state, now, procs):
@@ -876,20 +1305,29 @@ def handed_over(may_write):
     return left if ledger_shape.left_ok(left, STATE_VERSION) else None
 
 
-def take_left(state, left):
+def take_left(state, left, pause, skipped=None):
     """What the stopped shell saw after its last tick: its monitor's changes,
     and the rest into the minute it stopped in (the minute before, for a
-    tick it had sent that never answered)."""
+    tick it had sent that never answered). That minute may be past the
+    first one nothing has observed (M249): the shell's last tick gave no
+    answer and took what it had seen with it, or the stop came in the
+    half second before a minute's own tick. The minutes between are a gap
+    like any other (M188), and `skipped` has them wait for their label.
+    The keyboard is not taken to have stopped for that (M277): the
+    monitor's own word, in what the shell left, says whether it did."""
     at = left.get("at")
     if isinstance(at, bool) or not isinstance(at, (int, float)):
         return
     stopped = at / 1000
     if not 0 <= stopped - state["last"]["wall"] <= GAP_S:
         return
-    apply_edges(state, left, stopped)
     m = floor_minute(stopped) - (0 if left.get("stopped") is True else minutes.MINUTE)
+    if m > seen_to(state) and skipped is not None:
+        skipped(m)
+    apply_edges(state, left, stopped, state["last"]["wall"])
     if m >= (state["next"] or 0):
-        observe_into(state, m, left, [], {})
+        paused = seen_paused(pause, state["last"]["wall"], m)
+        observe_into(state, m, left, [], {}, paused)
 
 
 def tick(inp):
@@ -953,14 +1391,23 @@ def step(inp, state, left, rest=None):
     if not input_only:
         out["notice"] = out["notice"] or NO_INPUT
     home = floor_minute(wall) - 60
-    first = state is None
+    first = new_shell = state is None
+    # what this tick is handed began at this shell's last tick: a new
+    # shell's first has seen nothing of the time before it started
+    seen_since = home if first else (state["last"] or now)["wall"]
     if first and left is not None:
         # M174: the shell before this one stopped cleanly: one shell in two
         state, first = left["state"], False
-        take_left(state, left)
+        take_left(
+            state,
+            left,
+            pause,
+            lambda m: wait_unseen(state, m, 0, input_only, pause),
+        )
     elif first:
         state = blank_state()
         recover(state, now, out, rest and (rest, input_only, pause))
+    keep_paused_blank(state)
     procs = observe.processes()
     last = state["last"] or now
     busy, agent_bytes = [], {}
@@ -975,26 +1422,46 @@ def step(inp, state, left, rest=None):
         late = now["boot"] - last["boot"] > GAP_S or last.get("boot_id") != now.get(
             "boot_id"
         )
+        # M188: a minute nothing observed is a gap however little the
+        # clocks moved (a tick with no answer, a minute asleep, a small step)
+        nobody_saw = home > seen_to(state)
         if moved or late:
             # what was observed before the gap is all there will be
             close_input_at(state, last["wall"])
             take_acc(state, None, input_only, pause)
             finalize(state, wall, out, upto=math.inf)
             if home > state["next"]:
-                gap(state, last, now, state["next"], home, out)
+                # M276: after a wait for the clock, from where recording
+                # stopped: the laptop was up while it waited
+                wait = state.get("wait") or {"since": last, "still": 0}
+                gap(state, wait["since"], now, state["next"], home, out,
+                    still=wait["still"])  # fmt: skip
                 state["next"] = home
+        elif nobody_saw:
+            # M277: and no more than that. The keyboard is not taken to
+            # have stopped, and no minute before it is labelled early
+            wait_unseen(state, home, away_s(last, now), input_only, pause)
+    state = clock_waited_for(state, last, now, home, out, new_shell)
     # after a gap: the monitor's edges are stamped after waking, so input
     # before the gap ended at its last proof (close_input_at) and they
     # tell only what came after
-    apply_edges(state, inp, wall)
+    apply_edges(state, inp, wall, last["wall"])
     scan_stores(state, now, procs)
     if home >= state["next"]:
-        observe_into(state, home, inp, busy, agent_bytes)
+        paused = seen_paused(pause, seen_since, home)
+        observe_into(state, home, inp, busy, agent_bytes, paused)
+    elif state["next"] - home > AHEAD_S and out["notice"] in ("", NO_INPUT):
+        # M201: never ahead of the clock, recording nothing, without saying so
+        out["notice"] = CLOCK_BACK.format(at=when_text(state["next"], wall))
     take_acc(state, home, input_only, pause)
     finalize(state, wall, out)
     rebuilt(state, out)
     upgrade_blocks(state, out)
     due = state["open"] is not None and wall - (state["written"] or 0) >= CHECKPOINT_S
+    # M276: no checkpoint while the clock is waited for. The day file stays
+    # as the last tick that recorded left it, with the clock it was
+    # written under: the next shell would fill the time from this one's
+    due = due and not state.get("wait")
     flush(state, out, checkpoint=due or out.get("first", False))
     state["last"] = out["clock"]
     today = state["day"] or day_of(home)
@@ -1005,6 +1472,13 @@ def step(inp, state, left, rest=None):
     return {"state": state, "today": today, "records": out["records"],
             "persist": persist, "notice": out["notice"], "wrote": out.get("wrote", False),
             "owner": out["may_write"]}  # fmt: skip
+
+
+def seen_to(state):
+    """The first minute nothing has observed: after the ones a tick or a
+    hand-over is still adding to, else where the ledger stands."""
+    held = [a["m"] + minutes.MINUTE for a in state["acc"].values()]
+    return max([state["next"] or 0, *held])
 
 
 def take_acc(state, home, input_only, pause):
@@ -1044,7 +1518,11 @@ def upgrade_blocks(state, out):
     Nothing in a day file changes. `blocks.json` says it was done only once
     history.json is seen to hold every such day at this version (M180):
     until then the days it does not hold are handed back again each tick,
-    since a tracker may drop a record (0.9.12's kept only three days)."""
+    since a tracker may drop a record (0.9.12's kept only three days).
+    A day whose file cannot be read has nothing to hand back, so it is not
+    waited for (M272): it keeps the block it has, and the mark names it
+    (`left`). With one such file the wait never ended: every minute, for
+    good, all of history.json was read to find that day still behind."""
     if not out.get("may_write") or not os.path.isdir(ledger_dir()):
         return
     path = os.path.join(ledger_dir(), "blocks.json")
@@ -1054,13 +1532,19 @@ def upgrade_blocks(state, out):
     first = done.get("v") != BLOCK_VERSION
     days = [d for d in day_files() if d != state["day"]]
     behind = days if first else blocks_behind(days)
+    left = []
     for day in behind:
         doc = load_day(day)
         if doc:
             out["records"][day] = record_of_doc(doc)
             out["wrote"] = True
-    if first or not behind:
-        write_json(path, {"v": BLOCK_VERSION, "held": not first, "at": time.time()})
+        else:
+            left.append(day)
+    if first or left == behind:
+        mark = {"v": BLOCK_VERSION, "held": not first, "at": time.time()}
+        if left and not first:
+            mark["left"] = left
+        write_json(path, mark)
 
 
 def blocks_behind(days):
@@ -1086,7 +1570,9 @@ def today_record(state):
     runs += [stored_run(r) for r in state["unwritten"]]
     if state["open"] is not None:
         runs.append(state["open"])
-    return record_of(runs, late_start(state["day"], doc.get("start")))
+    # in the zone the day's file names, as its record will be once it closes
+    with in_zone(doc.get("tz")):
+        return record_of(runs, late_start(state["day"], doc.get("start")))
 
 
 # ---- rebuild: today's N and M over the stored evidence ---------------------------
@@ -1246,9 +1732,21 @@ INVARIANTS = (
 )
 
 
-def check_doc(doc, history_day=None, first=False):
+def check_doc(doc, history_day=None, first=False, zones=None):
     """[(invariant number, what fails)] for one day file; [] when it holds.
-    `first`: the ledger's first day, which begins at its first minute."""
+    The day is read in its own zone (M243): a sound day of another zone is
+    sound wherever the laptop is now. `first`: the ledger's first day,
+    which begins at its first minute. `zones`: the zones the day files
+    before and after this one name (none given: its own, so both ends are
+    held to its midnights). A day begins and ends at its zone's
+    midnight unless the zone changed there: flying east the date jumps and
+    a day begins in the middle of a morning, and the day a zone changes in
+    ends at the new zone's midnight, hours short or long."""
+    with in_zone(doc.get("tz")):
+        return checked(doc, history_day, first, zones or (doc.get("tz"),) * 2)
+
+
+def checked(doc, history_day, first, zones):
     fails = []
     runs = sorted(working_runs(doc), key=lambda r: r["t0"])
     start = doc.get("start")
@@ -1266,9 +1764,10 @@ def check_doc(doc, history_day=None, first=False):
             (1, f"the runs end at {clock_text(t)}, the day at {clock_text(end)}")
         )
     if complete and not first:
-        if start != midnight_of(doc["day"]):
+        before, after = zones
+        if start != midnight_of(doc["day"]) and before == doc.get("tz"):
             fails.append((1, "the day does not start at midnight"))
-        elif end != next_midnight(start) and doc.get("tz") == tz_name():
+        elif end != next_midnight(start) and after == doc.get("tz"):
             fails.append((1, f"the day is {(end - start) // 60} minutes long"))
     for r in runs:
         credit = sum(r["credit"].values())
@@ -1328,14 +1827,29 @@ def check_days(last_days=7):
     days = every[-last_days:] if last_days else every
     hist = history_days()
     results = []
-    for day in days:
-        doc = load_day(day)
+    docs = {}
+
+    def zone_at(i):
+        """The zone the i-th day file names; past the newest, the laptop's
+        now; None for a file that cannot be read."""
+        if i >= len(every):
+            return tz_name()
+        if every[i] not in docs:
+            docs[every[i]] = load_day(every[i])
+        return (docs[every[i]] or {}).get("tz")
+
+    for i, day in enumerate(every):
+        if day not in days:
+            continue
+        zones = (zone_at(i - 1) if i else None, zone_at(i + 1))
+        zone_at(i)
+        doc = docs[day]
         if doc is None:
             results.append(
                 {"day": day, "ok": False, "fails": [[0, "the day file cannot be read"]]}
             )
             continue
-        fails = check_doc(doc, hist.get(day), first=day == every[0])
+        fails = check_doc(doc, hist.get(day), first=i == 0, zones=zones)
         results.append({"day": day, "ok": not fails, "fails": [list(f) for f in fails]})
     return {"schema": 1, "invariants": list(INVARIANTS), "days": results,
             "ok": all(r["ok"] for r in results)}  # fmt: skip
@@ -1388,6 +1902,12 @@ def hours_doc(day):
             "note": NO_LEDGER_DAY,
             "hours": [],
         }
+    # the day's own hours and clock times (M243), as its record has them
+    with in_zone(doc.get("tz")):
+        return hours_in_zone(day, doc)
+
+
+def hours_in_zone(day, doc):
     st = engine()
     minutes_at = [dict.fromkeys(minutes.LABELS, 0) for _ in range(24)]
     for r in working_runs(doc):

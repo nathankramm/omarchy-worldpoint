@@ -51,8 +51,9 @@ nothing but Worldpoint's own note of the change it planned:
 `state` is `ok` when there is something to do. Then `question` is the one
 question to ask, in Worldpoint's words, and `steps` holds one step: its
 `command`, the exact line to run, and `undo`, the command that takes the
-change back. The command names no app: it makes the change the last plan
-named. `notes` says what a name does and does not change.
+change back. The command names the change, and Worldpoint makes no other:
+only the change the last plan named. `notes` says what a name does and
+does not change.
 
 **Any other `state` means there is nothing to run.** Say what `notes`
 says and stop. Ask nothing.

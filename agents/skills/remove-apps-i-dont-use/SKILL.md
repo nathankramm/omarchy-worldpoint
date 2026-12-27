@@ -56,9 +56,15 @@ one command that removes it.
    `<plugin>/bin/worldpoint receipt remove-apps-i-dont-use start --json`.
    After the last, run
    `<plugin>/bin/worldpoint receipt remove-apps-i-dont-use --json KEY ...`
-   once, with the `key` of each app that was removed, each as one word. Say
-   the `text` it prints, as it is. Never read free space or work out what
-   was freed yourself. If nothing was removed, run neither.
+   once, with the key of each app that was removed: the report's Sizes
+   table gives it under Key (`package:<package>` or `webapp:<Name>`), each
+   as one word, quoted where it holds a space. Say the `text` it prints, as
+   it is. Never read free space or work out what was freed yourself. A
+   removal the user declined, at your question or when your harness asked
+   again, did not run: leave its key out. If the receipt was started and
+   no app was removed, end it with
+   `<plugin>/bin/worldpoint receipt remove-apps-i-dont-use --json none`
+   and say that nothing was changed. If it was never started, run neither.
 7. **Keep is the user's too.** If they want an app kept for good, tell them
    to click Keep on its row in the Worldpoint card; do not edit Worldpoint's
    files.

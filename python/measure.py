@@ -11,14 +11,16 @@ timeout, and trusts nothing in its output beyond the fields it checks.
 "link" is the helper refusing because the plugin folder or its copy is
 reached through a symlink (exit 3, D98), with its own line as `reason`
 (D110).
-"timeout" is the run killed at TIMEOUT, or a compsize pass inside it that
-ran out of time (the helper's timed_out, D101). Only "ok" carries numbers:
+"timeout" is the run left at TIMEOUT (stopped, where this account can stop
+it: sudo's own process it cannot, M258), or a compsize pass inside it
+that ran out of time (the helper's timed_out, D101). Only "ok" carries numbers:
 snapshots, root_bytes, all_bytes, only_bytes, and the exact block
 (D69–D73): {state ok · refused · incomplete · stale-request, reason, rows
 {home, system, var, swap, snapshots}, children {path: bytes}, unreached
 [names], categories {id: {state, now_bytes, after_bytes, each {path:
-{now_bytes, after_bytes}}} (D99), or for a kept row {state, size_bytes}
-(D104)}.
+{now_bytes, after_bytes}}} (D99), own_bytes (what the row's paths hold
+together, M257; none from an older helper), or for a kept row {state,
+size_bytes} (D104)}.
 
 Before it runs the helper, the scan writes RUN_NAME: when it started, and
 its own pid with that process's start time, so a card made meanwhile can
@@ -177,6 +179,9 @@ def parse_exact(block):
             "after_bytes": c.get("after_bytes"),
             "each": each_of(c.get("each")),
             "own": own_of(c.get("own")),
+            # what the row's paths hold together (M257); an older helper
+            # gives none
+            "own_bytes": own if units.whole(own := c.get("own_bytes"), 0) else None,
         }
     return {"state": "ok", "rows": dict(rows), "children": dict(children),
             "unreached": list(unreached), "categories": out_cats}  # fmt: skip
@@ -302,6 +307,42 @@ def refused_under_tests():
     return os.path.realpath(installed_path()) == os.path.realpath(INSTALLED)
 
 
+# how long a run that was stopped at its limit is given to end
+REAP = 1
+
+
+def answer_of(argv, limit):
+    """(exit code, stdout, stderr) of the helper's run, or None once it has
+    run `limit` seconds. The run is sudo's, and so root's: this account
+    cannot stop it. `subprocess.run` kills at its timeout, and when the
+    kill is refused it waits for the run with no limit and then raises
+    (M258). Here the run is told to stop, whether or not it can be, and
+    left: nobody waits for what they cannot stop."""
+    run = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           text=True, stdin=subprocess.DEVNULL)  # fmt: skip
+    try:
+        stdout, stderr = run.communicate(timeout=limit)
+    except subprocess.TimeoutExpired:
+        leave(run)
+        return None
+    return run.returncode, stdout, stderr
+
+
+def leave(run):
+    """Stop a run at its limit if this account may, and stop listening to
+    it either way: one that goes on writes to nobody."""
+    try:
+        run.kill()
+    except OSError:
+        pass  # root's: it ends at its own limits
+    for pipe in (run.stdout, run.stderr):
+        pipe.close()
+    try:
+        run.wait(timeout=REAP)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def run(request_sha="", known=None):
     """The measurement, or why there is none. Never raises. The exact block
     is kept only when it answers the request with `request_sha`."""
@@ -323,26 +364,20 @@ def run(request_sha="", known=None):
         return {"state": "refused"}
     argv = json.loads(argv_hook) if argv_hook else [*SUDO, installed_path()]
     try:
-        p = subprocess.run(
-            argv,
-            capture_output=True,
-            text=True,
-            timeout=timeout(),
-            check=False,
-            stdin=subprocess.DEVNULL,
-        )
-    except subprocess.TimeoutExpired:
-        return {"state": "timeout"}
+        answer = answer_of(argv, timeout())
     except OSError:
         return {"state": "error"}
-    if p.returncode != 0:
-        line = (p.stderr.strip().splitlines() or [""])[-1]
-        if p.returncode == LINK_EXIT and LINK_WORDS in line:
+    if answer is None:
+        return {"state": "timeout"}
+    code, stdout, stderr = answer
+    if code != 0:
+        line = (stderr.strip().splitlines() or [""])[-1]
+        if code == LINK_EXIT and LINK_WORDS in line:
             # a dotfiles tool's symlink, not a failure: its own words (D110)
             return {"state": "link", "reason": line}
-        denied = "password" in p.stderr or "not allowed" in p.stderr
+        denied = "password" in stderr or "not allowed" in stderr
         return {"state": "denied" if denied else "error"}
-    out = parse(p.stdout)
+    out = parse(stdout)
     exact = out.get("exact")
     if (
         exact

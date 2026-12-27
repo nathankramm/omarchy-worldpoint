@@ -42,7 +42,7 @@ BarWidget {
     // running (keepLoaded) until the shell restarts: tracking runs old code,
     // and an old Model rejects a newer engine's card and keeps showing stale
     // numbers. Say so instead of staying silent.
-    readonly property int expectedServiceVersion: 16
+    readonly property int expectedServiceVersion: 17
     readonly property bool serviceStale: root.service !== null && root.service.serviceVersion !== root.expectedServiceVersion
     // #3: the Service won't write a history.json it can't keep whole.
     readonly property bool historyBlocked: root.timeService !== null && root.timeService.historyReadOnly === true
@@ -50,8 +50,13 @@ BarWidget {
     // M154: else the ledger's own line, in the engine's words (paused, the
     // input monitor's fallback, a second shell)
     readonly property string ledgerNotice: root.timeService !== null && root.timeService.ledgerNotice ? root.timeService.ledgerNotice : (root.timeService !== null && root.timeService.freshNotice ? root.timeService.freshNotice : "")
-    readonly property string noticeShort: root.serviceStale ? "Restart the shell to finish updating" : (root.historyBlocked ? "Not saving history: update Worldpoint" : root.ledgerNotice)
-    readonly property string noticeLong: root.serviceStale ? "Log out and back in to finish updating" : (root.historyBlocked ? "Not saving your history: update Worldpoint" : root.ledgerNotice)
+    // M253: before it, the tracker's own line once the card has stopped
+    // updating or the history is not being saved: the figures above it are
+    // the last good card's, and nothing else on the card says they are old
+    readonly property string timeTrouble: root.timeService !== null && root.timeService.troubleNotice ? root.timeService.troubleNotice : ""
+    readonly property string timeNotice: root.timeTrouble !== "" ? root.timeTrouble : root.ledgerNotice
+    readonly property string noticeShort: root.serviceStale ? "Restart the shell to finish updating" : (root.historyBlocked ? "Not saving history: update Worldpoint" : root.timeNotice)
+    readonly property string noticeLong: root.serviceStale ? "Log out and back in to finish updating" : (root.historyBlocked ? "Not saving your history: update Worldpoint" : root.timeNotice)
     // Static UI text, shown only while there is no good card yet (TD14).
     readonly property string fallbackText: {
         if (!root.timeService)
@@ -111,15 +116,16 @@ BarWidget {
         onTriggered: root.nowSec = Date.now() / 1000
     }
 
-    // While the Service scans, the card counts its seconds (M91, M107): the
-    // clock every second for as long as it runs, from the scan's real start,
-    // which the engine gives. The bar itself shows nothing of it.
+    // While the Service scans, a card counts its seconds (M91, M107): the
+    // clock every second, from the scan's real start, which the engine
+    // gives. Only while a card is open (M272): the bar itself shows nothing
+    // of a scan, and a card reads the clock as it opens (cardOpened).
     readonly property bool spaceScanning: root.spaceService ? root.spaceService.scanning === true : false
     onSpaceScanningChanged: root.nowSec = Date.now() / 1000
     Timer {
         interval: 1000
         repeat: true
-        running: root.spaceScanning
+        running: root.spaceScanning && (hoverPopup.open || fullPopup.open)
         onTriggered: root.nowSec = Date.now() / 1000
     }
 
@@ -140,6 +146,20 @@ BarWidget {
     function handOver() {
         if (root.spaceService && typeof root.spaceService.configure === "function")
             root.spaceService.configure(root.spaceSettings);
+    }
+
+    // M270: the bar follows the shell's own lock by event and says so only
+    // to a widget; each change goes to the Time half, whose own watcher
+    // asks once a minute. An unlocked bar at the start is no news (the
+    // watcher may know of another locker), and a widget with no bar says
+    // nothing.
+    readonly property bool barLocked: root.bar ? root.bar.sessionLocked === true : false
+    onBarLockedChanged: root.handLock()
+    function handLock() {
+        if (!root.bar)
+            return;
+        if (root.timeService && typeof root.timeService.takeBarLock === "function")
+            root.timeService.takeBarLock(root.barLocked);
     }
 
     implicitWidth: button.implicitWidth
@@ -323,6 +343,10 @@ BarWidget {
             root.handOff(() => root.runReport("ask-unused"), true);
             return;
         }
+        // M218: a folder's link comes from a stored file, and is run only
+        // as Disktree's own command on one path
+        if (verb === "disktree" && !SpaceModel.opensDisktree(argv))
+            return;
         root.handOff(() => {
             if (argv.length > 0)
                 root.spaceService.runArgv(argv);
@@ -345,6 +369,14 @@ BarWidget {
     property var handoffStart: null
     // set here, not read from the process: a second click in the same
     // moment must already see it
+    // A command whose answer the card reads runs in a login shell, so the
+    // Omarchy commands and the user's PATH are found. A login shell's profile
+    // may print too (a greeting, a tool's notice), and that is no answer
+    // (M233): the outer shell keeps the answer's pipe as 3 and gives the
+    // profile /dev/null; the command gets the pipe back. A detached run is
+    // read by nobody and keeps the plain form.
+    readonly property var answerShell: ["bash", "-c", "exec 3>&1 >/dev/null; exec bash -lc 'exec \"$@\" >&3 3>&-' bash \"$@\"", "bash"]
+
     property bool agentAsked: false
     readonly property bool handingOff: handoffTimer.running || root.agentAsked
 
@@ -358,7 +390,7 @@ BarWidget {
         }
         root.handoffStart = start;
         root.agentAsked = true;
-        agentCheck.command = ["bash", "-lc", 'exec "$@"', "bash", root.reportScript, "agent-ready"];
+        agentCheck.command = root.answerShell.concat([root.reportScript, "agent-ready"]);
         agentCheck.running = true;
     }
 
@@ -563,7 +595,7 @@ BarWidget {
     function loadAsk() {
         if (askProc.running)
             return;
-        askProc.command = ["bash", "-lc", 'exec "$@"', "bash", root.reportScript, "ask-page"];
+        askProc.command = root.answerShell.concat([root.reportScript, "ask-page"]);
         askProc.running = true;
     }
 
@@ -595,7 +627,7 @@ BarWidget {
         if (second !== "")
             words.push(second);
         root.handoffNote = "";
-        const command = ["bash", "-lc", 'exec "$@"', "bash", root.reportScript].concat(words);
+        const command = root.answerShell.concat([root.reportScript]).concat(words);
         // M173: these two change the tracker's own files, so the tracker
         // runs them once it has let go; an older Service cannot, and says so
         if (what === "delete-my-history" || what === "restore") {

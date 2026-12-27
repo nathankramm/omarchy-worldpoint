@@ -60,6 +60,14 @@ TIMEOUT = 10
 EACH = 5
 
 
+# A row whose folder is on another disk than `/` (M256): Worldpoint's free
+# space is `/`'s, so clearing the row frees none of it. `frees` answers so
+# while the row is scanned, and scan_all then keeps nothing of the row but
+# its folder: no size, no item, no command.
+OTHER_DISK = "other disk"
+OTHER_DISK_NOTE = "On another disk: clearing it frees no space on this one."
+
+
 class Context:
     """Where to look and how to run things; tests swap in a fake tree."""
 
@@ -84,7 +92,34 @@ class Context:
             else absolute
         )
 
+    def other_disk(self, path):
+        """Whether `path` really is on another disk than `/` (M256): one
+        reached through a link is on the disk the link leads to. Under the
+        test suite only a mount in the made-up home or tree can say so: a
+        made-up path lies under any other mount point (a table's /tmp)
+        only by where the test's temp folder is (M123)."""
+        table = self.mounts
+        if os.environ.get("WORLDPOINT_TESTING") == "1":
+            table = [m for m in table if self.made_up(m["mount_point"])]
+        return mounts.other_disk(os.path.realpath(path), table)
+
+    def holds_mount(self, path):
+        """Whether a disk is mounted at `path` or inside it (M209), asked of
+        the path as it is written and as where it leads: the kernel names
+        a mount point by its real path, the scan a folder by the home's,
+        and ~/.cache or ~/.config may be a link."""
+        spellings = {path, os.path.realpath(path)}
+        return any(mounts.held_in(p, self.mounts) for p in spellings)
+
+    def made_up(self, point):
+        """A mount point of the made-up computer a test names: `/`, or one
+        in its home or its tree."""
+        tops = [self.home] + ([self.root] if self.root != "/" else [])
+        return point == "/" or any(mounts.under(point, top) for top in tops)
+
     def frees(self, path):
+        if self.other_disk(path):
+            return OTHER_DISK
         return "now" if mounts.frees_now(path, self.mounts) else "after updates"
 
     def frees_system(self, absolute):
@@ -138,6 +173,10 @@ def result(cid, ctx, **fields):
         "items": [],
         "commands": {"dry_run": [], "real": []},
         "note": "",
+        # whose words the note is: "" Worldpoint's own sentence; "tool" a
+        # tool's own message, which the report prints as data (M235). A row
+        # whose scanner failed needs no such word: its state says so
+        "note_from": "",
         "unreadable": [],
         "measured_at": ctx.now,
         # the paths the measure helper measures for this row (D72); [] when
@@ -177,9 +216,15 @@ CACHE_TOOLS = {
     "pip": (["pip", "cache", "dir"], ["pip", "cache", "purge"]),
     "go-build": (["go", "env", "GOCACHE"], ["go", "clean", "-cache"]),
 }
-# Folders whose undo costs more than "regenerates as the apps run" (D108)
+# What is said of a folder in ~/.cache nobody here knows (M210): what is
+# known of a cache, never a promise about what one app keeps in its own
+REBUILT = "its app normally rebuilds it"
+# Folders whose undo costs more than that (D108), or that hold what does
+# not come back at all (M210): a login, a history, work not yet uploaded
 COSTLY_UNDO = {
-    "huggingface": "models re-download on next use",
+    "huggingface": (
+        "models re-download on next use, and the Hugging Face login is gone: log in again"
+    ),
     "torch": "models re-download on next use",
     "ms-playwright": "its browsers re-download on next use",
     "restic": (
@@ -189,9 +234,20 @@ COSTLY_UNDO = {
     "spotify": "offline downloads download again, and Spotify may ask you to log in",
     "rbw": "rbw must log in and sync again before it can show a password",
     "debuginfod_client": "debug symbols re-download the next time a crash is diagnosed",
+    "rclone": (
+        "files written to a mounted remote and not yet uploaded are lost; the rest "
+        "downloads again"
+    ),
+    "cliphist": "the clipboard history is gone",
+    "pypoetry": (
+        "every Poetry project's environment is gone: run poetry install in each again"
+    ),
 }
 # `--` ends the options wherever a tool takes a path (D114)
-TRASH_PATTERN = ["gio", "trash", "--", "<its absolute path>"]
+# the one word of a printed command the reader fills in: named by whoever
+# prints the pattern, never recognised by its form (M208)
+STAND_IN = "<its absolute path>"
+TRASH_PATTERN = ["gio", "trash", "--", STAND_IN]
 
 
 def cache_tool(ctx, path):
@@ -247,7 +303,7 @@ def app_caches(ctx):
         bytes=total,
         reclaimable=total,
         frees=ctx.frees(top),
-        undo="regenerates as the apps run",
+        undo=REBUILT,
         items=items,
         qualifier=f"{len(items)} apps" if items else "",
         each=offered,
@@ -273,6 +329,10 @@ def cache_item(ctx, path, size):
     name has no command (D114)."""
     if filenames.unusual(path):
         return {"path": path, "bytes": size, "unusual": True}
+    if ctx.holds_mount(path):
+        # listed, never offered or counted, as an unusual name is: the
+        # Trash would take the disk mounted in it along (M209)
+        return {"path": path, "bytes": size, "unusual": True, "holds_mount": True}
     item = {"path": path, "bytes": size,
             "real": cache_tool(ctx, path) or ["gio", "trash", "--", path]}  # fmt: skip
     undo = COSTLY_UNDO.get(os.path.basename(path))
@@ -290,8 +350,10 @@ def aur_cache(ctx):
     for name in AUR_CACHES:
         path = os.path.join(ctx.home, ".cache", name)
         gone = yay_builds(path) if name == "yay" else [path]
-        # a build folder with an unusual name is never offered (D114)
+        # a build folder with an unusual name is never offered (D114), nor
+        # one that holds a mounted disk (M209)
         gone = [p for p in gone if not filenames.unusual(p)]
+        gone = [p for p in gone if not ctx.holds_mount(p)]
         # a build folder holding nothing but folders is not counted (M122)
         sizes = {p: walk.offered(p, ctx.foreign)[0] or 0 for p in gone}
         gone = [p for p in gone if sizes[p]]
@@ -460,14 +522,36 @@ def in_git_work_tree(path, stop, seen=None):
     return found
 
 
+def named_change_times():
+    """Under the test suite, the change times a test names
+    (WORLDPOINT_TEST_CHANGE_TIMES, {path: seconds}); else None. No test can
+    set a file's own change time, and the one its files have is this run's
+    clock, never the fixtures' (M123)."""
+    if os.environ.get("WORLDPOINT_TESTING") != "1":
+        return None
+    return json.loads(os.environ.get("WORLDPOINT_TEST_CHANGE_TIMES") or "{}")
+
+
+def last_changed(path, st, named):
+    """When a file last changed in any way (M200): the newest of its
+    modification time and its change time. A file unpacked, copied with its
+    times, saved with the server's date or moved in keeps an old
+    modification time; its change time is when it arrived. Under the test
+    suite the change time is the one named for the path, else the
+    modification time itself."""
+    changed = st.st_ctime if named is None else named.get(path, st.st_mtime)
+    return max(st.st_mtime, changed)
+
+
 def downloads(ctx, protected=()):
     """The files in Downloads nobody has changed for 90 days, whatever their
-    size (run 7f, item 32), largest first: never one in a git work tree,
-    never a protected one. The row's size is what its listed files take
-    together, at most DOWNLOADS_MOST of them. No file is measured by
-    difference (M132): one file is smaller than what a live disk moves by
-    between two passes over it. The first of them get their own size on
-    disk instead (own_paths)."""
+    size (run 7f, item 32), largest first: never one that arrived or was
+    changed since, whatever its own date (last_changed, M200), never one in
+    a git work tree, never a protected one. The row's size is what its
+    listed files take together, at most DOWNLOADS_MOST of them. No file is
+    measured by difference (M132): one file is smaller than what a live
+    disk moves by between two passes over it. The first of them get their
+    own size on disk instead (own_paths)."""
     top = userdirs.resolve(ctx.home, "DOWNLOAD")
     items = []
     if top is None:
@@ -484,6 +568,7 @@ def downloads(ctx, protected=()):
     w = walk.Walk(ctx.foreign, lambda p: p)
     w.run(top)
     in_git = {}
+    named = named_change_times()
     for path, size in sorted(w.sizes.items()):
         try:
             st = os.stat(path, follow_symlinks=False)
@@ -492,11 +577,12 @@ def downloads(ctx, protected=()):
         # a file that takes no space gives none back (M122)
         if not stat.S_ISREG(st.st_mode) or not size:
             continue
-        if ctx.now - st.st_mtime < OLD_DOWNLOAD:
+        changed = last_changed(path, st, named)
+        if ctx.now - changed < OLD_DOWNLOAD:
             continue
         if in_git_work_tree(path, top, in_git) or touches(path, protected):
             continue
-        item = {"path": path, "bytes": size, "modified": int(st.st_mtime)}
+        item = {"path": path, "bytes": size, "modified": int(changed)}
         if filenames.unusual(path):
             # listed, never offered or counted (D114)
             item["unusual"] = True
@@ -539,6 +625,12 @@ def downloads(ctx, protected=()):
 # The Trash's own folders: what was thrown away, and a note of where each
 # thing came from. Emptying the Trash empties both, and both stay.
 TRASH_HOLDS = ("files", "info")
+# its command empties every Trash the desktop knows, and the row measures
+# the home Trash alone (M303): whoever asks has to say so
+TRASH_NOTE = (
+    "Emptying the Trash is final, and it empties the Trash of every other drive that "
+    "is plugged in too: ask first. Only the home Trash is this row's size."
+)
 
 
 def trash(ctx):
@@ -568,7 +660,7 @@ def trash(ctx):
             "dry_run": [["gio", "list", "trash://"]],
             "real": [["gio", "trash", "--empty"]],
         },
-        note="Emptying the Trash is final: ask first.",
+        note=TRASH_NOTE,
         unreadable=bad,
     )
 
@@ -660,6 +752,16 @@ def docker_size(text):
     return int(float(m.group(1)) * DECIMAL[m.group(2)]) if m else None
 
 
+# The rows of `docker system df` that the row's two commands free (M211):
+# `builder prune` the build cache, `image prune -a` the images no container
+# uses. Never a volume or a stopped container: no command here removes one.
+DOCKER_FREED = ("Images", "Build Cache")
+DOCKER_UNDO = (
+    "an image from a registry can be pulled again; one built or loaded here is "
+    "gone; build cache rebuilds"
+)
+
+
 def docker(ctx, socket="/var/run/docker.sock"):
     data_root = "/var/lib/docker"
     # D52: installed? running? only then readable? The socket is never
@@ -687,24 +789,28 @@ def docker(ctx, socket="/var/run/docker.sock"):
             row = json.loads(line)
         except ValueError:
             continue
-        total += docker_size(row.get("Size", "")) or 0
-        reclaim += docker_size(row.get("Reclaimable", "")) or 0
+        if not isinstance(row, dict):
+            continue
+        total += docker_size(str(row.get("Size", ""))) or 0
+        if row.get("Type") in DOCKER_FREED:
+            reclaim += docker_size(str(row.get("Reclaimable", ""))) or 0
     code, driver, _ = ctx.run(["docker", "info", "-f", "{{.Driver}}"])
     btrfs = code == 0 and driver.strip() == "btrfs"
     # The btrfs driver keeps layers as nested subvolumes, which snapshots of @
-    # do not include; overlay2 keeps plain files on @.
-    frees = (
-        "now"
-        if btrfs or mounts.frees_now(ctx.path(data_root), ctx.mounts)
-        else "after updates"
-    )
+    # do not include; overlay2 keeps plain files on @. On another disk
+    # neither frees anything here (M256).
+    where = ctx.frees_system(data_root)
+    frees = "now" if btrfs and where != OTHER_DISK else where
     return result(
         "docker",
         ctx,
+        # no path of its own to measure: the folder protect.json covers it
+        # by (M185)
+        folder=data_root,
         bytes=total,
         reclaimable=reclaim,
         frees=frees,
-        undo="images re-pull; build cache rebuilds",
+        undo=DOCKER_UNDO,
         # Docker's own figure: its layers map to paths only through its
         # databases, so it is shown, never counted (D75)
         qualifier="reported by Docker",
@@ -735,9 +841,44 @@ def ollama_store(ctx):
     return None
 
 
+# Ollama's own host and namespace, which a model's name leaves out, and what
+# it allows in each part of a name (its types/model/name.go, read on
+# 2026-12-23): letters, digits, "_", "-" and ".", beginning with a letter, a
+# digit or "_", at most 80; no "." in a namespace; a host at most 350, with
+# ":" for its port.
+OLLAMA_HOST, OLLAMA_NAMESPACE = "registry.ollama.ai", "library"
+OLLAMA_PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}")
+OLLAMA_NAMESPACE_PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,79}")
+OLLAMA_HOST_PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:-]{0,349}")
+
+
+def ollama_name(rel):
+    """The name Ollama itself prints for the manifest at manifests/<rel>
+    (host, namespace, model, tag), which is the one `ollama rm` takes; None
+    for a path that is no name to it. Only its own host and namespace are
+    left out (M186): "someuser/llama3:latest" is another model than
+    "llama3:latest", and `ollama rm` has no Trash behind it."""
+    if len(rel) != 4:
+        return None
+    host, namespace, model, tag = rel
+    fits = (
+        OLLAMA_HOST_PART.fullmatch(host),
+        OLLAMA_NAMESPACE_PART.fullmatch(namespace),
+        OLLAMA_PART.fullmatch(model),
+        OLLAMA_PART.fullmatch(tag),
+    )
+    if not all(fits):
+        return None
+    name = f"{model}:{tag}"
+    if host.lower() != OLLAMA_HOST:
+        return f"{host}/{namespace}/{name}"
+    return name if namespace.lower() == OLLAMA_NAMESPACE else f"{namespace}/{name}"
+
+
 def ollama_manifests(store):
-    """[(model name, manifest path, mtime, {blob paths})] from the store's
-    manifests: plain JSON, each listing its config and layer digests."""
+    """[(model name or None, manifest path, mtime, {blob paths})] from the
+    store's manifests: plain JSON, each listing its config and layer
+    digests."""
     top = os.path.join(store, "manifests")
     out = []
     for d, _, names in os.walk(top):
@@ -753,22 +894,34 @@ def ollama_manifests(store):
             digests += [layer.get("digest") for layer in doc.get("layers") or []]
             blobs = {os.path.join(store, "blobs", dg.replace(":", "-"))
                      for dg in digests if isinstance(dg, str) and dg.startswith("sha256:")}  # fmt: skip
-            rel = os.path.relpath(path, top).split(os.sep)
-            name = f"{rel[-2]}:{rel[-1]}" if len(rel) >= 2 else n
+            name = ollama_name(os.path.relpath(path, top).split(os.sep))
             out.append((name, path, st.st_mtime, blobs))
-    # by name: os.walk's order is the directory's
-    return sorted(out, key=lambda m: m[0])
+    # by name, then by path: os.walk's order is the directory's
+    return sorted(out, key=lambda m: (m[0] or "", m[1]))
+
+
+# What the row says of its models (M186). Ollama writes a manifest when a
+# model is pulled or made and never when it is run: the manifest's age is
+# since the pull, and nothing here knows when a model was last used.
+OLLAMA_UNDO = "a model from a registry can be pulled again; one you made is gone"
+OLLAMA_NOTE = (
+    "The age is since the model was pulled or made, the date `ollama list` shows "
+    "as modified: Ollama notes that date, never when it is run."
+)
 
 
 def ollama(ctx):
-    """D74: models unused for 60 days (their manifest's age, what `ollama
-    list` calls modified), and exactly what `ollama rm` deletes: their
-    manifests and the blobs no kept model references."""
+    """D74: models pulled over 60 days ago (their manifest's age, what
+    `ollama list` calls modified), and exactly what `ollama rm` deletes:
+    their manifests and the blobs no kept model references. A model whose
+    manifest is no name to Ollama gets no command and stays, with every
+    blob it holds (M186)."""
     store = ollama_store(ctx)
     if store is None:
         return result("ollama", ctx, state="absent")
     models = ollama_manifests(store)
-    stale = [m for m in models if ctx.now - m[2] >= UNUSED_MODEL]
+    old = [m for m in models if ctx.now - m[2] >= UNUSED_MODEL]
+    stale = [m for m in old if m[0]]
     kept = set().union(*[m[3] for m in models if m not in stale])
     gone = sorted({b for m in stale for b in m[3]} - kept)
     gone_paths = [p for p in gone if os.path.lexists(p)] + sorted(m[1] for m in stale)
@@ -781,8 +934,10 @@ def ollama(ctx):
 
     every = set().union(*[m[3] for m in models]) if models else set()
     n = len(stale)
-    items = [{"name": m[0], "path": m[1], "unused_days": int((ctx.now - m[2]) // DAY)}
-             for m in stale]  # fmt: skip
+    # listed, never offered or counted (D114): `unusual`, with no name
+    items = [{"name": m[0] or "", "path": m[1], "pulled_days": int((ctx.now - m[2]) // DAY),
+              **({} if m[0] else {"unusual": True})}
+             for m in stale + [m for m in old if not m[0]]]  # fmt: skip
     return result(
         "ollama",
         ctx,
@@ -790,19 +945,15 @@ def ollama(ctx):
         bytes=sum(allocated(b) for b in every),
         reclaimable=sum(allocated(p) for p in gone_paths),
         frees=ctx.frees(store),
-        undo="ollama pull brings a model back",
+        undo=OLLAMA_UNDO,
         items=items,
-        qualifier=f"{n} unused for 60 days" if n else "",
+        qualifier=f"{n} pulled over 60 days ago" if n else "",
         measure_paths=gone_paths,
         commands={
             "dry_run": [["ollama", "list"]],
-            "real": [
-                ["ollama", "rm", "--", m[0]]
-                for m in stale
-                if not filenames.unusual(m[0])
-            ],
+            "real": [["ollama", "rm", "--", m[0]] for m in stale],
         },
-        note='"Unused" is the manifest\'s age, the date `ollama list` shows as modified.',
+        note=OLLAMA_NOTE,
     )
 
 
@@ -818,7 +969,9 @@ def journal(ctx):
             "journal",
             ctx,
             frees=ctx.frees_system("/var/log/journal"),
+            # journalctl's own words, not Worldpoint's
             note=(err or out).strip()[:200],
+            note_from="tool",
         )
     size = int(float(m.group(1)) * BINARY[m.group(2)])
     # the files journald itself removes (D106); none known when one could
@@ -1052,6 +1205,8 @@ def apply_exact(cats, exact):
         if c["id"] in KEPT:
             c["size_bytes"] = e.get("size_bytes")
             continue
+        if moved(c, e):
+            continue
         c.update(reclaimable=frees_of(c, e), exact=True,
                  measured="helper", now_bytes=e["now_bytes"])  # fmt: skip
         for item in c["items"]:
@@ -1070,8 +1225,34 @@ def above_own(frees, own):
     its own size is the disk moving between the two passes it is a
     difference of (M136). It is left not measured, never cut down to the
     size: the next measurement settles it. With no own size there is
-    nothing to hold it against."""
-    return own is not None and frees > own
+    nothing to hold it against. Above by more than half of what the size
+    is read to, that is (M297): a live disk moves a little under every
+    measurement, and a folder nothing else shares frees exactly what it
+    holds, so with no slack any shrink at all dropped its figure. Never by
+    more than the size itself: a folder that holds nothing frees nothing."""
+    return own is not None and frees > own + min(units.read_to(own) // 2, own)
+
+
+# A row is read in tenths of a GiB. A figure that stands above what the
+# row's paths hold by less than half of one moves no shown figure by more
+# than a tenth: a live disk moves a little under every measurement (M257).
+ROW_SLACK = GIB // 20
+
+
+def moved(c, e):
+    """Whether the disk moved under a row's measurement (M257). What a row
+    frees is the disk's total minus a later pass without the row: data
+    removed anywhere else between the two counts as the row's. A row cannot
+    free more than its paths hold, so a figure above that, by more than the
+    card can show, is not the row's: the row is left not measured, never
+    cut down (M136). With no own size there is nothing to hold it against.
+    Never above by more than the paths hold themselves (M301): a plan reads
+    a row under 1 GiB in MiB, and with the whole slack a Trash holding
+    100 KiB read "It frees 50 MiB"."""
+    own = e.get("own_bytes")
+    if own is None:
+        return False
+    return max(e["now_bytes"], frees_of(c, e)) > own + min(ROW_SLACK, own)
 
 
 def frees_of(c, e):
@@ -1111,10 +1292,47 @@ def within(path, top):
     return path == top or path.startswith(top if top == "/" else top + "/")
 
 
+def spelled(path):
+    """An absolute path with nothing in it that is only spelling: no `//`,
+    no `/./`, no `..`, no `/` at its end."""
+    return "/" + os.path.normpath(path).lstrip("/")
+
+
+def spellings(path):
+    """The paths `path` is compared as (M185): as it is written, cleaned of
+    its spelling, and where it really leads, every link followed. `..`
+    after a link leads one way by the text and another on the disk: both.
+    One path when they are all the same."""
+    out = [spelled(path)]
+    for said in dict.fromkeys((path, out[0])):
+        real = os.path.realpath(said)
+        if real not in out:
+            out.append(real)
+    return out
+
+
+def every_spelling(entries):
+    """protect.json's entries as the paths they protect (M185): each under
+    all its spellings, and an entry that ends in a space or a tab also
+    without it: a slip far more often than a name, and a name Linux allows,
+    so both are protected. Raises ValueError for an entry no file name can
+    hold."""
+    out = []
+    for entry in entries:
+        for said in dict.fromkeys((entry, entry.rstrip())):
+            out += [form for form in spellings(said) if form not in out]
+    return out
+
+
 def touches(path, protected):
     """Whether offering `path` could touch a protected path: it is one, lies
-    inside one, or holds one (a folder goes whole)."""
-    return any(within(path, p) or within(p, path) for p in protected)
+    inside one, or holds one (a folder goes whole). A text compare alone
+    protects nothing behind a link (M185): `path` is taken under all its
+    spellings, as protect.json's entries are when they are read."""
+    if not protected:
+        return False
+    forms = spellings(path)
+    return any(within(f, p) or within(p, f) for f in forms for p in protected)
 
 
 PROTECTED_NOTE = "Holds a path you protected in protect.json: not offered."
@@ -1132,11 +1350,35 @@ def protect(cats, ctx, protected):
     for c in cats:
         paths = [*paths_of(c), *(c.get("each") or [])]
         folder = c.get("folder") or ""
-        inside = bool(folder) and any(within(folder, p) for p in protected)
+        inside = bool(folder) and any(
+            within(f, p) for f in spellings(folder) for p in protected
+        )
+        # a row whose figure is its tool's own names no path (Docker's,
+        # D75): its data folder stands for all of it, so a protected path
+        # inside that folder takes the row out too (M185)
+        if folder and c.get("reported"):
+            paths.append(folder)
         if everything or inside or any(touches(p, protected) for p in paths):
             c = result(c["id"], ctx, state="protected", note=PROTECTED_NOTE,
                        measured_at=c.get("measured_at", ctx.now))  # fmt: skip
         out.append(c)
+    return out
+
+
+def off_this_disk(cats, ctx):
+    """M256: a row whose folder is on another disk (its `frees` said so as
+    it was scanned) is not offered: it keeps its folder and says why. A row
+    with nothing there stays absent."""
+    out = []
+    for c in cats:
+        if c["frees"] != OTHER_DISK:
+            out.append(c)
+        elif c["state"] == "absent":
+            out.append({**c, "frees": "n/a"})
+        else:
+            out.append(result(c["id"], ctx, state=OTHER_DISK, note=OTHER_DISK_NOTE,
+                              folder=c.get("folder") or "",
+                              measured_at=c.get("measured_at", ctx.now)))  # fmt: skip
     return out
 
 
@@ -1171,4 +1413,4 @@ def scan_all(ctx, protected=(), only=None):
         # a scanner with nothing to say has no row (mise absent, D100)
         if row is not None:
             out.append(row)
-    return protect(out, ctx, ctx.protected)
+    return protect(off_this_disk(out, ctx), ctx, ctx.protected)

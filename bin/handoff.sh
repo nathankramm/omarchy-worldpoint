@@ -3,7 +3,8 @@
 # failure line, the Markdown report written whole or copied, and the Ask agent
 # launcher. One copy of what the two older plugins' report scripts each had
 # (docs/space-decisions.md D33, D66).
-# It never removes a file but its own temp files.
+# It never removes a file but its own temp files and, a day on, the files it
+# wrote for an AI (handoff_clear_old).
 
 # The glyph on every toast, U+F250 (fa-hourglass_o), as UTF-8 bytes: $'\u…'
 # needs a UTF-8 locale, and a launch may have none. A toast paints a font
@@ -17,6 +18,15 @@ handoff_tag=worldpoint
 # --app-name and -u always: the default app name, omarchy-action, would break
 # through Do Not Disturb (Disk Space D66). notify-send when Omarchy's sender
 # is missing; nothing when neither is there.
+# Under the test suite nothing that writes or hands off runs on the real
+# account's folders (M282): a scratch environment that sets HOME and keeps
+# the session's XDG_STATE_HOME would write the real state. Asked only under
+# the suite, so a real run starts no process for it. Exits 3, saying so.
+handoff_never_real() {
+  [[ ${WORLDPOINT_TESTING:-} == 1 ]] || return 0
+  "$python" -I "$plugin/python/standins.py" "$1" || exit 3
+}
+
 handoff_notify() {
   omarchy-notification-send --app-name "$handoff_app" -u normal -g "$handoff_glyph" "$@" >/dev/null 2>&1 ||
     notify-send -a "$handoff_app" -u normal "$@" >/dev/null 2>&1 || true
@@ -38,6 +48,45 @@ handoff_complaint() {
   printf '%s' "${msg:-the engine failed}"
 }
 
+# handoff_folder DIR: DIR is there. Worldpoint's own state folder is made
+# private (M223): under the usual umask one made here, before the first
+# tick, was open for every account to list. Any other folder, and every
+# folder above, is the user's and keeps their umask. One that is there
+# already is left as it is: the tick sets an older one private.
+handoff_folder() {
+  if [[ -n ${state:-} && $1 == "$state" ]]; then
+    mkdir -p -m 700 "$1"
+  else
+    mkdir -p "$1"
+  fi
+}
+
+# handoff_clear_old: the files earlier hand-offs wrote for an AI (figures,
+# plans, reports), once they are over a day old (M238). Each holds app,
+# file and folder names, nothing reads one once its AI has, and without
+# this every started row left its files for good. Only a plain file
+# directly in Worldpoint's own state folder, only by a hand-off's exact
+# name (or its temp copy's): never a folder, never a link, never an engine's
+# file. It stops nothing: what cannot be removed is left.
+handoff_old=86400
+handoff_task_name='task-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}(-[0-9]+)?-[a-z-]+\.json'
+handoff_report_name='report-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}\.md'
+handoff_clear_old() {
+  local file name now written
+  [[ -n ${state:-} && -d $state ]] || return 0
+  now=$(date +%s) || return 0
+  for file in "$state"/task-*.json "$state"/report-*.md "$state"/.task-*.tmp "$state"/.report-*.tmp; do
+    [[ -f $file && ! -L $file ]] || continue
+    name=${file##*/}
+    [[ $name =~ ^($handoff_task_name|$handoff_report_name)$ ||
+      $name =~ ^\.($handoff_task_name|$handoff_report_name)\.[A-Za-z0-9]{6}\.tmp$ ]] || continue
+    written=$(stat -c %Y -- "$file" 2>/dev/null) || continue
+    ((now - written > handoff_old)) || continue
+    rm -f -- "$file" 2>/dev/null || true # own-file: a hand-off file Worldpoint wrote over a day ago
+  done
+  return 0
+}
+
 # handoff_write PATH CMD...: CMD's stdout to PATH, through a temp file in the
 # same folder, so the rename is atomic and never leaves a partial file. On a
 # failure nothing is left and the toast carries the complaint.
@@ -45,7 +94,7 @@ handoff_write() {
   local path=$1 dir tmp err msg
   shift
   dir=$(dirname "$path")
-  mkdir -p "$dir" || handoff_fail "Cannot create $dir."
+  handoff_folder "$dir" || handoff_fail "Cannot create $dir."
   tmp=$(mktemp "$dir/.$(basename "$path").XXXXXX.tmp") || handoff_fail "Cannot write in $dir."
   err=$(mktemp) || {
     rm -f "$tmp" # own-file: the temp file made above
@@ -57,7 +106,7 @@ handoff_write() {
     handoff_fail "The report could not be written." "$msg"
   fi
   rm -f "$err" # own-file: the temp file made above
-  if ! mv -f "$tmp" "$path"; then
+  if ! mv -f "$tmp" "$path"; then # own-file: the temp file made above, put in its place
     rm -f "$tmp" # own-file: the temp file made above
     handoff_fail "Cannot save $path."
   fi
@@ -171,7 +220,10 @@ handoff_paste() {
 #           that only read, wait or write Worldpoint's own bookkeeping.
 #           Every command that changes the user's files, apps or settings
 #           is on no list: it meets Claude Code's own approval, every time
-#           (M183). Checked against Claude Code 2.1.332.
+#           (M183). Tried headless on Claude Code 2.1.332. For 1.0.3 the
+#           flags were read again in 2.1.357's own --help and are there
+#           as written; they were not tried again: that round started
+#           no AI. Try them before changing how one starts.
 #   Grok    its ask-first mode (`--permission-mode default`), for every
 #           hand-off: it had run in "always-approve".
 # Any other AI, and one of these two whose command is missing, is opened

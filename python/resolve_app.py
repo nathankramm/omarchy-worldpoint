@@ -15,7 +15,12 @@ screen time aggregates per browser.
 Usage: resolve_app.py [<terminal-pid>]
 Prints a single process name (basename of argv[0], falling back to comm)
 and nothing on failure. Without a pid it reads the active window from
-hyprctl, and a Steam window resolves to its game title instead.
+hyprctl, and a Steam game's window resolves to the game's name in Steam's
+own files instead.
+
+What is printed becomes a stored key, so it is a name and never a line
+(M198): not a window's title, not a title a program wrote over its own
+command line.
 """
 
 import json
@@ -90,6 +95,27 @@ def proc_stat(pid):
         return None
 
 
+def _is_line(text):
+    """Whether argv[0] is a line and no program's name: it holds a space."""
+    return any(ch.isspace() for ch in text)
+
+
+def _name_of(first, comm):
+    """argv[0] as a name (M198): its base name. A program can write a line
+    over its own command line, with its arguments, a path, anything: that
+    is no name. A line's name is comm, the kernel's 15 characters; and where
+    the program wrote the line there too, the line's first word, without
+    the colon a title puts after its name ("nginx: master process"): the
+    key the same program has before it writes its title."""
+    if not _is_line(first):
+        return os.path.basename(first)
+    words = first.split()
+    if words and first.startswith(comm):
+        word = os.path.basename(words[0])
+        return word.rstrip(":") or word
+    return comm
+
+
 def proc_name(pid):
     """Display name of a process: basename of argv[0], falling back to comm."""
     stat = proc_stat(pid)
@@ -100,7 +126,7 @@ def proc_name(pid):
         with open(f"/proc/{pid}/cmdline", "rb") as fh:
             args = fh.read().decode(errors="replace").split("\0")
         if args and args[0]:
-            name = os.path.basename(args[0])
+            name = _name_of(args[0], name)
     except OSError:
         pass
     # Login shells report "-bash": strip the marker so they resolve as
@@ -279,7 +305,6 @@ def _resolve_terminal_foreground(terminal_pid):
 
 def main():
     window_class = ""
-    window_title = ""
     if len(sys.argv) == 2:
         try:
             terminal_pid = int(sys.argv[1])
@@ -299,9 +324,6 @@ def main():
                 raise TypeError("hyprctl activewindow is not a JSON object")
             terminal_pid = int(info.get("pid") or 0)
             window_class = str(info.get("class") or "")
-            # Non-string titles would mint garbage keys; stay silent instead.
-            raw_title = info.get("title")
-            window_title = raw_title if isinstance(raw_title, str) else ""
         except (
             ValueError,  # json.JSONDecodeError is one
             subprocess.SubprocessError,
@@ -319,12 +341,11 @@ def main():
             print(title)
         sys.exit(0)
 
-    # Non-Steam slugs (e.g. steam_app_battlenet) cover many games; tell them
-    # apart by window title instead.
+    # A steam_app_ class that is no library id (a launch wrapper's, e.g.
+    # steam_app_battlenet) keeps its id too. Never the window's title: that
+    # is whatever the program shows, a document's name as soon as a game's,
+    # and the history holds no window title (M198).
     if _is_steam_class(window_class):
-        title = window_title.strip()
-        if title:
-            print(title)
         sys.exit(0)
 
     if not terminal_pid:

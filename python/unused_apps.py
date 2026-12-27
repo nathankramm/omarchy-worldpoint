@@ -16,11 +16,19 @@ claims too) > uncertain (only a guess or a look-alike id matches; or it is a
 terminal, where the tracker records what runs inside; or names.json tells the
 tracker to ignore it) > matched (a certain id is in the history) / never-used.
 
+A LOOK-ALIKE is only ever a reason for doubt. A window need not carry the id
+its launcher declares: a manager's working windows have a class of their own,
+an id gains a version or a suffix, a class is kept from before a port. So a
+recorded key that begins as one of the app's ids does, or that one of them
+begins with (four characters or more, without case and punctuation), makes
+the app uncertain, unless that key is certainly another app's (M197).
+
 A CANDIDATE is a never-used app shown in the launcher for MIN_DAYS or more with
 a removal command: a web app, or a package none of whose apps is in use or
 unclear, that nothing installed requires and Omarchy does not need (its
 omarchy* packages and its defaults, except those its own
-bin/omarchy-remove-preinstalls removes). The clock starts at the latest of the
+bin/omarchy-remove-preinstalls removes), and whose removal takes no other
+app's package with it, by pacman's own list (M213). The clock starts at the latest of the
 history's first day, the package's last "installed" line in pacman's log and
 the day a launcher file of the user's own last changed. Unknown means no offer.
 
@@ -67,6 +75,9 @@ PACKAGE_RE = re.compile(r"[a-z0-9@_+][a-z0-9@._+-]*")
 
 def escape(ch):
     o = ord(ch)
+    if o > 0xFFFF:
+        # eight digits: four would leave the fifth to read as the next character
+        return f"\\U{o:08x}"
     return NAMED.get(ch) or (f"\\u{o:04x}" if o > 0xFF else f"\\x{o:02x}")
 
 
@@ -100,8 +111,10 @@ QUERY = {"capture_output": True, "text": True, "errors": "replace", "timeout": 1
 
 def run(argv, env=None):
     """A read-only query's stdout and return code, in the C locale (pacman's
-    field names are parsed, so never translated)."""
+    field names are parsed, so never translated) and with no COLUMNS: with
+    one, pacman wraps a long field over several lines, into a pipe too."""
     env = {**os.environ, "LC_ALL": "C", **(env or {})}
+    env.pop("COLUMNS", None)
     p = subprocess.run(argv, check=False, env=env, **QUERY)
     return p.stdout, p.returncode
 
@@ -170,27 +183,46 @@ def owners_of(pacman, paths):
 
 
 def package_facts(pacman, names):
-    """({package: who requires it}, {package: what it depends on}), asked only
-    for the packages that own a launcher. One pacman does not describe has no
-    entry, and is never offered."""
+    """{package: who requires it}, asked only for the packages that own a
+    launcher. One pacman does not describe has no entry, and is never
+    offered."""
     if not names:
-        return {}, {}
+        return {}
     out, rc = run([pacman, "-Qi", "--", *sorted(names)])
     if rc != 0:
         raise Unavailable("pacman could not describe the installed packages")
-    requires, depends, name = {}, {}, ""
+    requires, name = {}, ""
     for line in out.splitlines():
         key, sep, value = line.partition(" : ")
-        words = [re.split(r"[<>=]", w)[0] for w in value.split() if w != "None"]
         if not sep or line.startswith(" "):
             continue  # a continuation line of the field above
         if key.strip() == "Name":
             name = value.strip()
         elif key.strip() == "Required By" and name:
-            requires[name] = words
-        elif key.strip() == "Depends On" and name:
-            depends[name] = words
-    return requires, depends
+            requires[name] = [w for w in value.split() if w != "None"]
+    return requires
+
+
+def removal_of(pacman, package):
+    """Every package `omarchy pkg drop` would remove with this one, itself
+    among them, or None when pacman cannot say. The drop is pacman -Rns: the
+    dependencies nothing else needs go too, all the way down, and one met
+    by what it provides. Only pacman knows which, so it is asked, and only
+    to print them (M213): --print needs no password, takes no lock and
+    removes nothing. (-n is left out: pacman refuses it with --print, and
+    it changes what happens to settings files, never which packages go.)"""
+    out, rc = run([pacman, "-Rs", "--print", "--print-format", "%n", "--", package])
+    names = out.split()
+    return names if rc == 0 and package in names else None
+
+
+def asked(package, system):
+    """Whether pacman is asked what removing this package takes: a query
+    each, so only for one nothing else already keeps."""
+    described = package in system["requires"] and PACKAGE_RE.fullmatch(package)
+    if not described or system["requires"][package]:
+        return False
+    return not needed_by(package, system)
 
 
 LOG_RE = re.compile(rb"\[([^\]]+)\] \[ALPM\] (installed|removed) (\S+) \(")
@@ -428,13 +460,21 @@ def identify(launcher, root, aliases):
 # ---- matching ids against the history --------------------------------------------
 
 
+def seen_keys(rec):
+    """Every stored key a day holds: the apps with Active time, and what its
+    ledger saw open or at work without a minute in front (M184). A day's
+    `apps` is Active credit alone, so an app open all day on a workspace the
+    pointer never visits is only in the ledger's keys."""
+    return [*rec["apps"], *ENGINE.ledger_view.ran_keys(rec)]
+
+
 def last_days(days, today):
-    """{stored key: the last day key, up to today, it has time on}."""
+    """{stored key: the last day key, up to today, it was seen on}."""
     last = {}
     for day, rec in days.items():
         if day > today.isoformat():
             continue
-        for key in rec["apps"]:
+        for key in seen_keys(rec):
             if day > last.get(key, ""):
                 last[key] = day
     return last
@@ -480,6 +520,37 @@ def look_alikes(ids, keys):
         if any(p == s or p.startswith(s + "_") for p in parts for s in shorts):
             out.add(key)
         if any(h in key.lower() for h in hosts):
+            out.add(key)
+    return out
+
+
+ALIKE_MIN = 4
+
+
+def squashed(text):
+    """An id or a key as its letters and digits alone, without case."""
+    return "".join(ch for ch in text.lower() if ch.isalnum())
+
+
+def alike(key, form):
+    """Whether a squashed key and a squashed id begin alike: one is the
+    other's beginning."""
+    return key.startswith(form) or form.startswith(key)
+
+
+def begins_alike(ids, keys):
+    """Stored keys that may be this app's window under an id its launcher
+    does not declare (M197): the key begins as one of the ids does, or as
+    an id's last dotted part does, or one of them begins with the key;
+    ALIKE_MIN characters or more on both sides, compared squashed. Only
+    ever a reason for doubt, never a match."""
+    forms = {i for i in ids if not i.startswith("web:")}
+    forms = {squashed(f) for i in forms for f in (i, i.rsplit(".", 1)[-1])}
+    forms = {f for f in forms if len(f) >= ALIKE_MIN}
+    out = set()
+    for key in keys:
+        k = squashed(key)
+        if len(k) >= ALIKE_MIN and any(alike(k, f) for f in forms):
             out.add(key)
     return out
 
@@ -559,15 +630,17 @@ def read_system():
         la["package"] = owners.get(la["path"], "")
         la["kind"] = kind_of(la, home_apps)
     packages = {la["package"] for la in launchers if la["package"]}
-    requires, depends = package_facts(pacman, packages)
-    return {
+    system = {
         "launchers": launchers,
-        "requires": requires,
-        "depends": depends,
+        "requires": package_facts(pacman, packages),
         "installed": install_days(packages),
         "defaults": default_packages(root),
         "removable": removable_preinstalls(root),
     }
+    system["takes"] = {
+        p: removal_of(pacman, p) for p in sorted(packages) if asked(p, system)
+    }
+    return system
 
 
 def group_apps(launchers, last, ignored):
@@ -584,9 +657,15 @@ def group_apps(launchers, last, ignored):
         app["certain"] = unique(i for la in every for i in la["certain"])
         app["guessed"] = unique(i for la in every for i in la["guessed"])
         app["sure"] = hits(app["certain"], last)
+    # a key that is certainly one app's window is no other app's look-alike
+    owned = {key for app in apps.values() for key in app["sure"]}
+    for app in apps.values():
+        every = app["launchers"]
         app["maybe"] = hits(app["guessed"], last) - app["sure"]
         if not app["sure"]:
-            app["maybe"] |= look_alikes(app["certain"] + app["guessed"], last)
+            ids = app["certain"] + app["guessed"]
+            app["maybe"] |= look_alikes(ids, last)
+            app["maybe"] |= begins_alike(ids, set(last) - owned)
         app["claims"] = app["sure"] | app["maybe"]
         app["doubt"] = doubt_of(app, ignored)
         kinds = unique(la["kind"] for la in every)
@@ -670,8 +749,12 @@ def blockers(app, system, apps_of, file_names, today, whatever_its_use=False):
             out.append("package-in-use")
         if not whatever_its_use and any(p not in system["installed"] for p in packages):
             out.append("install-date-unknown")
-        # `omarchy pkg drop` also removes what only this package needed
-        if any(d in apps_of for p in packages for d in system["depends"].get(p, [])):
+        # `omarchy pkg drop` also removes what only this package needed, all
+        # the way down: pacman's own list of it (M213), or nothing is known
+        taken = [system["takes"][p] for p in packages if p in system["takes"]]
+        if None in taken:
+            out += [] if "package-unknown" in out else ["package-unknown"]
+        elif any(t in apps_of for names in taken for t in names if t not in packages):
             out.append("removes-another-app")
     if whatever_its_use:
         return out

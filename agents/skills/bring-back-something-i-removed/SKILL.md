@@ -57,6 +57,10 @@ what is gone for good, each thing with when it went; it may be empty.
 says, word for word, and stop. Ask nothing: there is nothing to say yes
 to.
 
+While "Report for your AI: totals only" is on, the plan names nothing
+that is in the Trash or went there, and `summary` says so: say it as it
+is, and do not look into the Trash yourself.
+
 ## Its own rules
 
 1. **Keep it short.** What can come back (the steps' `text`), then

@@ -20,11 +20,11 @@ description: >
 Worldpoint's time is Active, by its one rule (rule 8 of the shared rules):
 
 > Each minute your laptop is awake goes to exactly one thing. If you used
-> the keyboard, mouse or touchpad in the last 5 minutes, it goes to the app
-> on screen. If not, to what was playing audio or video. Those two are
-> Active. If nothing was playing, to an agent that was working, or else to
-> the program keeping the laptop busy: the laptop on its own, kept in the
-> Ledger. Otherwise it is Idle.
+> the keyboard, mouse or touchpad, pauses under 5 minutes included, it goes
+> to the app on screen. If not, to what was playing audio or video. Those
+> two are Active. If nothing was playing, to an agent that was working, or
+> else to the program keeping the laptop busy: the laptop on its own, kept
+> in the Ledger. Otherwise it is Idle.
 
 An agent working or a busy program is the laptop on its own: kept in the
 Ledger, never in the number. The answer is usually which of those the
@@ -78,14 +78,15 @@ period. Say it; never fill the gap.
    not in the number. On its own is the laptop working without anyone at
    it (an agent, a busy program); name the apps from `ran`.
 4. **Say what happened, not what the user did.** "By you" means the
-   keyboard, mouse or touchpad was used in the last 5 minutes; do not say
-   the user worked that long.
+   keyboard, mouse or touchpad was used in that minute, or in a pause of
+   under 5 minutes between two uses; do not say the user worked that long.
 5. **Nothing before the first day is counted.** When the user asks about
    days before `first_ledger_day_text`, say Worldpoint counts from that day,
    by the same rule for everyone; what it counted before is not shown.
 6. **A missing day is not a zero.** Say `no_record_means`.
-7. **Offer only what Worldpoint's facts support:** locking the screen or
-   Pause stops the count. Do not invent a setting, a shortcut or a limit.
+7. **Offer only what Worldpoint's facts support:** Pause stops the count,
+   and so does locking the screen unless something is playing. Do not
+   invent a setting, a shortcut or a limit.
 8. **The past stays as counted.** Worldpoint cannot take away time already
    recorded. Do not offer to correct old days.
 

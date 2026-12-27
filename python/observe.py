@@ -6,9 +6,10 @@ times only: no store is ever opened, read or queried); the Pause file.
 
 Under the test suite (WORLDPOINT_TESTING=1, M123) nothing here reads the
 real computer: processes come only from WORLDPOINT_TEST_PROC (a made-up
-/proc), the windows and the compositor's version only from
-WORLDPOINT_TEST_HYPR (a JSON file), and the stores only under the test's
-HOME; with none named there are none.
+/proc), whose account the laptop is only from WORLDPOINT_TEST_UID, the
+windows and the compositor's version only from WORLDPOINT_TEST_HYPR (a
+JSON file), and the stores only under the test's HOME; with none named
+there are none.
 """
 
 import json
@@ -40,6 +41,11 @@ SESSION_SLICE = "/session.slice/"
 CONTAINER = re.compile(
     r"/(?:docker|libpod|cri-containerd|containerd|lxc)[-./]|/machine\.slice/"
 )
+# Another account's processes (M239): /proc lists everybody's, and so does
+# the tick. They are not this account's agents or apps either, whatever
+# they are called; their work here is System's. By the slice systemd keeps
+# each account's sessions and units in, which every process says of itself.
+ACCOUNT_SLICE = re.compile(r"/user-(\d+)\.slice/")
 
 # Tier 1 (plan §12.1): agents whose own store says when they work. Each:
 # its key (the row it is credited to), the process names it runs as, and
@@ -157,6 +163,22 @@ def clock_ticks():
         return 100
 
 
+def own_uid():
+    """The number of the account the tick runs as. Under the test suite the
+    one the test names (WORLDPOINT_TEST_UID), never the test runner's own;
+    with none named, no account is this one (M123)."""
+    if TESTING:
+        named = os.environ.get("WORLDPOINT_TEST_UID", "")
+        return int(named) if named.isdigit() else None
+    return os.getuid()
+
+
+def another_account(cgroup):
+    """Whether a process is in another account's slice (M239)."""
+    m = ACCOUNT_SLICE.search(cgroup)
+    return bool(m) and int(m.group(1)) != own_uid()
+
+
 def parse_stat(text):
     """(comm, ppid, cpu ticks, start ticks) from /proc/<pid>/stat."""
     close = text.rindex(")")
@@ -234,11 +256,12 @@ def unit_key(cgroup):
 def origin(pid, procs, windows):
     """Who a process's work is credited to (plan §2.4): the first known owner
     up its parents: an agent, or a window's app (a terminal: "terminal"); a
-    desktop part none; then its user unit; else "system". None: never busy."""
+    desktop part none; then its user unit; else "system". A container's and
+    another account's: "system" before any of that. None: never busy."""
     p = procs.get(pid)
     if p is None or p["comm"].lower() in DESKTOP:
         return None
-    if CONTAINER.search(p["cgroup"]):
+    if CONTAINER.search(p["cgroup"]) or another_account(p["cgroup"]):
         return "system"
     seen, cur = 0, pid
     while cur in procs and seen < 64:
@@ -295,7 +318,7 @@ def busy_programs(procs, before, windows, awake_s):
         e[0] += cpu
         e[1] += moved
         agent = agent_of(p)
-        if agent:
+        if agent and not another_account(p["cgroup"]):
             agent_bytes[agent] = agent_bytes.get(agent, 0) + moved
     out = [[n, v[0] * scale, int(v[1] * scale)] for n, v in by.items()]
     return out, {a: int(b * scale) for a, b in agent_bytes.items()}
@@ -491,6 +514,19 @@ def store_changes(home, procs, since):
 
 
 # ---- Pause ------------------------------------------------------------------------
+
+# The switch's own file in the Time folder. It is how the computer is set,
+# not something recorded (M187): Delete my history leaves it while it is
+# on, and a backup neither takes it nor brings one back.
+PAUSE = "pause.json"
+
+
+def paused_now(path, now):
+    """Whether Pause is on at `now`: set, begun and not yet over."""
+    held = pause(path)
+    return bool(
+        held and held["since"] <= now and (held["until"] is None or held["until"] > now)
+    )
 
 
 def pause(path):

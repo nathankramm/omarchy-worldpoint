@@ -54,6 +54,9 @@ Test hooks (environment):
                                     under the test suite (M123)
     WORLDPOINT_TEST_FOLDER_BYTES=<n> what a folder itself takes (walk.py, M122)
     WORLDPOINT_TEST_MOUNTINFO=<f>   the mount table (tests only)
+    WORLDPOINT_TEST_FULL=1|<names>  a disk with no room: every state file's
+                                    write fails, or the named ones' (tests
+                                    only, M193)
     WORLDPOINT_TEST_SYSFS_BTRFS=<d> /sys/fs/btrfs (tests only)
     WORLDPOINT_TEST_READONLY, WORLDPOINT_TEST_BOOT, WORLDPOINT_TEST_MISE,
     WORLDPOINT_TEST_CACHE_TOOLS:    health.py and categories.py (tests only)
@@ -66,12 +69,13 @@ The card's fields: docs/card-contract.md (the CARD CONTRACT).
 
 import argparse
 import contextlib
+import copy
 import datetime
+import errno
 import fcntl
 import fnmatch
 import hashlib
 import json
-import math
 import os
 import pwd
 import shutil
@@ -101,12 +105,15 @@ import ledger
 import levels
 import measure
 import mounts
+import names as filenames
 import notices
 import report
 import review
+import standins
 import theme
 import trend
 import units
+import unsaved
 import views
 
 SCHEMA = 8
@@ -114,6 +121,8 @@ GIB = units.GIB
 APP = "worldpoint"
 KEEP_SECONDS = 120 * 86400  # §5: samples are kept 120 days
 COMPACT_SLACK = 86400  # rewrite the file at most about once a day
+# how long a reading of the clock has stood before a line is old by it (M292)
+PROVEN = 86400
 STALE_AFTER = 30 * 60  # two missed 15-minute ticks: Service has stalled
 SCAN_EVERY = 24 * 3600  # §5: daily
 # M125: this much more free space than at the last run, with no receipt of
@@ -196,7 +205,7 @@ def parse_now(value):
 
 def read_statvfs():
     """{frsize, blocks, bfree, bavail} of "/" (or the test hook's values)."""
-    hook = os.environ.get("WORLDPOINT_TEST_STATVFS")
+    hook = standins.named("WORLDPOINT_TEST_STATVFS")
     if hook:
         doc = json.loads(hook)
         return {k: int(doc[k]) for k in ("frsize", "blocks", "bfree", "bavail")}
@@ -210,7 +219,7 @@ def read_statvfs():
 
 
 def boot_id():
-    hook = os.environ.get("WORLDPOINT_TEST_BOOT_ID")
+    hook = standins.named("WORLDPOINT_TEST_BOOT_ID")
     if hook:
         return hook
     try:
@@ -252,16 +261,44 @@ def take_sample(now):
     return sample
 
 
+def avail_now():
+    """Free space on "/" read at this moment, or None where it cannot be
+    read (M255). The newest sample is up to 15 minutes old, and a download
+    running since then is not in it: a question about now ("will this
+    fit") goes by this. WORLDPOINT_FAKE_AVAIL is what is free, as for a
+    tick; a value that is no byte count is none given. Under the test
+    suite only a stand-in disk is read, never the machine's (M123): with
+    none named, None."""
+    try:
+        fake = fake_avail()
+    except ValueError:
+        fake = None
+    if fake is not None:
+        return fake
+    testing = os.environ.get("WORLDPOINT_TESTING") == "1"
+    if testing and not standins.named("WORLDPOINT_TEST_STATVFS"):
+        return None
+    try:
+        fs = read_statvfs()
+        return fs["bavail"] * fs["frsize"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def private_dir(directory):
     """Make `directory` 0700: under umask 077, its parent with the user's
     umask; an existing one loses its group and other bits (owner bits stay,
-    so a read-only folder stays read-only)."""
+    so a read-only folder stays read-only). One that is a link keeps the
+    mode of where it leads (M293, as the tracker's start, M231): that
+    folder is its owner's to keep private."""
     os.makedirs(os.path.dirname(directory), exist_ok=True)
     old = os.umask(0o077)
     try:
         os.makedirs(directory, mode=0o700, exist_ok=True)
     finally:
         os.umask(old)
+    if os.path.islink(directory):
+        return
     mode = stat.S_IMODE(os.stat(directory).st_mode)
     if mode & 0o077:
         os.chmod(directory, mode & 0o700)
@@ -290,13 +327,14 @@ LEDGER_FILES = ("*.json", ".tmp-*")
 
 def private_state():
     """The state folder and ledgers/ 0700, every state file in them 0600.
-    Never follows a link; a file it cannot change is left as it is."""
+    Never follows a link, to a file or to one of the two folders (M293);
+    a file it cannot change is left as it is."""
     for folder, patterns in zip(state_folders(), (STATE_FILES, LEDGER_FILES)):
         if folder != state_dir() and not os.path.isdir(folder):
             continue
         try:
             private_dir(folder)
-            names = os.listdir(folder)
+            names = [] if os.path.islink(folder) else os.listdir(folder)
         except OSError as e:
             print(f"disk_space: {folder}: {e}", file=sys.stderr)
             continue
@@ -313,9 +351,21 @@ def private_state():
                 print(f"disk_space: {path}: {e}", file=sys.stderr)
 
 
+def no_room(path):
+    """The test suite's full disk (WORLDPOINT_TEST_FULL: "1" for every state
+    file, or the names of those that find no room): the write fails as the
+    kernel fails it. Never outside the suite."""
+    if os.environ.get("WORLDPOINT_TESTING") != "1":
+        return
+    hook = os.environ.get("WORLDPOINT_TEST_FULL") or ""
+    if hook == "1" or os.path.basename(path) in hook.split(","):
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), path)
+
+
 def atomic_write(path, text):
     """A temp file in the same directory, then os.replace: never a torn file.
     mkstemp makes the temp file 0600, so the file is 0600 from its first byte."""
+    no_room(path)
     directory = os.path.dirname(path)
     make_dir(directory)
     fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=directory)
@@ -337,11 +387,17 @@ def state_lock():
     interleave their read-modify-write of alerts.json."""
     directory = state_dir()
     private_dir(directory)
+    lock = os.path.join(directory, ".lock")
+    if not os.path.exists(lock):
+        no_room(lock)  # a full disk still opens a file that is there
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC
-    fd = os.open(os.path.join(directory, ".lock"), flags, 0o600)
+    fd = os.open(lock, flags, 0o600)
     with os.fdopen(fd, "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         yield
+
+
+BIGGEST = sys.float_info.max  # an integer past it is no reading of a disk
 
 
 def valid_sample(doc):
@@ -351,7 +407,18 @@ def valid_sample(doc):
     numbers = (t, avail, size)
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in numbers):
         return False
-    if not all(math.isfinite(v) for v in numbers):
+    # compared, never asked math.isfinite: that raises for an integer no
+    # float can hold (M250), and the line stopped every tick, card and report
+    if not all(-BIGGEST <= v <= BIGGEST for v in numbers):
+        return False
+    # no clock of this kernel reads before 1970: a time before it is a
+    # damaged line, and one far enough back has no date to be said as,
+    # which stopped the card until a tick wrote a newer line
+    if t < 0:
+        return False
+    # more free than the disk holds is no reading of a disk (M227); a test
+    # value may be, on a small disk: it is somebody's own, and marked
+    if avail > size and doc.get("fake") is not True:
         return False
     return avail >= 0 and size > 0 and isinstance(doc.get("boot_id", ""), str)
 
@@ -381,6 +448,7 @@ def load_samples(path):
 def append_sample(path, sample):
     """One whole line per write. If the file ends in a torn line (a crash
     mid-write), start on a new line so the next sample is not glued to it."""
+    no_room(path)
     make_dir(os.path.dirname(path))
     line = json.dumps(sample, separators=(",", ":")) + "\n"
     flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC
@@ -393,15 +461,91 @@ def append_sample(path, sample):
         f.write(line.encode())
 
 
+def proven_time(samples, now):
+    """The latest time the lines themselves vouch for (M292): a day after
+    the newest line that has another at least a day newer, and never past
+    the clock. One reading of a clock proves nothing: a line written under
+    a clock that stands ahead says only that it stood there once, and one
+    dated ahead of the clock vouches for nothing. None while no line is a
+    day older than the newest."""
+    times = [s["t"] for s in samples if s["t"] <= now + units.FUTURE_SLACK]
+    newest = max(times, default=now)
+    behind = [t for t in times if t <= newest - PROVEN]
+    return min(now, max(behind) + PROVEN) if behind else None
+
+
 def compact_samples(path, samples, now):
-    """Drop samples older than 120 days, at most about once a day."""
-    if not samples or samples[0]["t"] >= now - KEEP_SECONDS - COMPACT_SLACK:
+    """Drop samples older than 120 days, at most about once a day. By the
+    oldest line's own time, wherever it stands (M228): a first line that a
+    clock running ahead dated next year kept every older one for good. No
+    line is dropped for being dated ahead: under a clock that is wrong now,
+    every line is. And none for being old by one reading of the clock
+    (M292): one tick under a clock 130 days ahead dropped every line. A
+    line is old by the time the lines vouch for (proven_time)."""
+    proven = proven_time(samples, now)
+    if proven is None:
         return samples
-    kept = [s for s in samples if s["t"] >= now - KEEP_SECONDS]
+    oldest = min(s["t"] for s in samples)
+    if oldest >= proven - KEEP_SECONDS - COMPACT_SLACK:
+        return samples
+    kept = [s for s in samples if s["t"] >= proven - KEEP_SECONDS]
     atomic_write(
         path, "".join(json.dumps(s, separators=(",", ":")) + "\n" for s in kept)
     )
     return kept
+
+
+def unsaved_tick():
+    """(alerts document, sample) of the last tick, where the disk was too
+    full to keep them (M193), each checked as the state's own files are.
+    None once a tick saved again, or when it cannot be used. (A preview's
+    state folder is its fixture, which no tick kept anything for.)"""
+    kept = unsaved.held(os.path.realpath(state_dir()))
+    if kept is None:
+        return None
+    doc, ok = alerts.checked(kept.get("alerts"))
+    sample = kept.get("sample")
+    if not ok or not valid_sample(sample) or not whole(doc["updated"]):
+        return None
+    # a tick that saved since is the newer word, though the copy it should
+    # have ended is still there (the runtime folder refused that write)
+    disk, disk_ok = alerts.load(state_file("alerts.json"))
+    if disk_ok and whole(disk["updated"]) and disk["updated"] > doc["updated"]:
+        return None
+    return doc, sample
+
+
+def whole(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def last_alerts():
+    """(doc, ok) as the last tick left the levels: alerts.json, or what a
+    tick the disk was too full for kept instead."""
+    kept = unsaved_tick()
+    return (kept[0], True) if kept else alerts.load(state_file("alerts.json"))
+
+
+def samples_now():
+    """The stored samples, and after them the one sample the last tick
+    could not keep: a card must show what that tick saw (M193)."""
+    samples = load_samples(state_file("samples.jsonl"))
+    kept = unsaved_tick()
+    if kept and (not samples or kept[1]["t"] > samples[-1]["t"]):
+        samples.append(kept[1])
+    return samples
+
+
+def full_where(table):
+    """Which disk a failed write found full (M193): "here", the one whose
+    free space the card shows, or "elsewhere", when the state folder is on
+    another. By the mount's source device: a btrfs subvolume has a device
+    number of its own."""
+    root = mounts.root_mount(table)
+    mine = mounts.mount_of(os.path.realpath(state_dir()), table)
+    if root is None or mine is None or mine["source"] == root["source"]:
+        return "here"
+    return "elsewhere"
 
 
 def newest(samples, now, real_only=False):
@@ -462,7 +606,7 @@ def walk_root():
     """WORLDPOINT_TEST_ROOT: tests walk a made-up tree instead of /. Under
     the test suite no verb reads the real disk (M123): a test that names no
     tree gets one that is not there, never the machine's own."""
-    hook = os.environ.get("WORLDPOINT_TEST_ROOT")
+    hook = standins.named("WORLDPOINT_TEST_ROOT")
     if hook:
         return hook
     return NO_ROOT if os.environ.get("WORLDPOINT_TESTING") == "1" else "/"
@@ -494,6 +638,19 @@ def settings_from(args, stored):
     notice = {k: s[k] for k in ("watch", "low", "critical")}
     # invalid lines never widen the report: totals only stays as set (D127)
     return {**levels.DEFAULTS, "totals_only": s["totals_only"]}, notice
+
+
+def stored_settings():
+    """The settings a verb given no flag runs with (D29): what the last tick
+    stored, else the defaults. For a reader outside this engine that must
+    print as the report would (the apps join, M199)."""
+    stored = last_alerts()[0].get("settings")
+    return settings_from(parser().parse_args(["card"]), stored)[0]
+
+
+def totals_only_of(stored):
+    """A stored settings' totals-only, as settings_from reads it."""
+    return isinstance(stored, dict) and stored.get("totals_only") is True
 
 
 def base_card(now, state, message):
@@ -629,12 +786,12 @@ def disk_bar(avail, size, level_id):
 
 
 def card_level(doc, alerts_ok, avail, settings):
-    """(level, effective) as the last tick left them; without alerts.json,
-    the raw level of the newest sample."""
+    """(level, effective) as the last tick left them and as they are said
+    (M262); without alerts.json, the raw level of the newest sample."""
     if not alerts_ok:
         level = levels.raw_level(avail, levels.lines(settings))
         return level, level
-    return doc["level"], doc["effective"]
+    return levels.said(doc["level"], avail), levels.said(doc["effective"], avail)
 
 
 def metadata_percent(doc):
@@ -654,6 +811,10 @@ def build_card(samples, doc, alerts_ok, settings, settings_notice, now, known=No
     known.setdefault("readonly", health.readonly())
     if "boot" not in known:
         known["boot"] = health.boot_percent(known.get("table") or mounts.read())
+    if "full" not in known:
+        # the last tick found no room to save (M193): every card says so
+        table = known.get("table") or mounts.read()
+        known["full"] = full_where(table) if unsaved_tick() else ""
     latest = newest(samples, now)
     if latest is None:
         return base_card(now, "no-samples", "No samples yet")
@@ -712,6 +873,47 @@ def load_state(path):
     except (OSError, ValueError):
         return None
     return doc if isinstance(doc, dict) and doc.get("schema") == 1 else None
+
+
+# What reading a stored document raises when it is not as the engine wrote
+# it (M226): a field or a row that is not there, a value of another kind.
+NOT_AS_WRITTEN = (KeyError, TypeError, AttributeError, IndexError, ValueError,
+                  StopIteration)  # fmt: skip
+
+
+def readable(build, scan, ledger_doc):
+    """build(scan, ledger) from as much of the stored scan and ledger as can
+    be read (M226). One that is not as the engine wrote it (edited by hand,
+    cut by a disk fault) is left out, as before the first scan, and the next
+    scan writes it again: both, then without the ledger, then without the
+    scan, then neither. Never a guess at which field is wrong: what `build`
+    cannot read is what is left out. `build` changes nothing it is handed."""
+    for held in ((scan, ledger_doc), (scan, None), (None, ledger_doc)):
+        try:
+            return build(*held)
+        except NOT_AS_WRITTEN:
+            continue
+    return build(None, None)
+
+
+def expected_figures():
+    """expected.json's figures by cleanup time (D111): only what the engine
+    writes there, a whole number or none, and nothing from a file that is
+    not as written (M226)."""
+    by_t = (load_state(state_file("expected.json")) or {}).get("by_t")
+    if not isinstance(by_t, dict):
+        return {}
+    # (None is kept: a cleanup the scan before it had no exact figure for)
+    return {t: v for t, v in by_t.items() if v is None or units.whole(v, 0)}
+
+
+def last_measure():
+    """measure.json, how the helper's last run ended, or None: one whose
+    time is no whole number is not as written (M226)."""
+    doc = load_state(state_file("measure.json"))
+    if doc is None or not units.whole(doc.get("measured_at"), 0):
+        return None
+    return doc
 
 
 def run_now(last_run, now, known=None):
@@ -824,12 +1026,27 @@ def scan_may_wait(reason, level):
 
 
 def scan_fields(card, colour, size, settings_notice, now, known=None):
-    """Everything that comes from the last scan and ledger: the Glance's
-    footer and "where the space is" rows, the review condition (D58), and the
-    Reclaim and Used views."""
-    scan = guarded(load_state(state_file("scan.json")))
-    doc = load_state(state_file("ledger.json"))
-    last_run = load_state(state_file("measure.json"))
+    """Everything that comes from the last scan and ledger, from as much of
+    the two as can be read (M226): on a copy, so a card half filled from a
+    document that then could not be read is never the one painted."""
+
+    def build(scan, doc):
+        trial, seen = copy.deepcopy(card), dict(known)
+        fill_scan_fields(trial, scan, doc, colour, size, settings_notice, now, seen)
+        return trial, seen
+
+    scan = load_state(state_file("scan.json"))
+    trial, seen = readable(build, scan, load_state(state_file("ledger.json")))
+    card.clear()
+    card.update(trial)
+    known.update(seen)
+
+
+def fill_scan_fields(card, scan, doc, colour, size, settings_notice, now, known):
+    """The Glance's footer and "where the space is" rows, the review
+    condition (D58), and the Reclaim and Used views."""
+    scan = guarded(scan)
+    last_run = last_measure()
     cleanup = read_last_cleanup()
     ex = exactness_now(scan, last_run, known, now)
     stored_ledger = doc
@@ -848,18 +1065,19 @@ def scan_fields(card, colour, size, settings_notice, now, known=None):
     card["warnings"] = notices.build(
         known.get("level"), known.get("metadata"), known.get("readonly"),
         known.get("boot"), health.BOOT_LIMIT, ex, measured_at, settings_notice,
-        plugin_bin(), protect_invalid=protect_list()[1],
+        plugin_bin(), protect_invalid=protect_list()[1], full=known.get("full") or "",
     )  # fmt: skip
     facts = {**known.get("facts", {}), "boot": known.get("boot"),
              "readonly": known.get("readonly"), "lines": settings_notice or {}}  # fmt: skip
     card["panels"] = notices.panels(facts, plugin_bin(), card["warnings"])
     card["bar"]["click_panel"] = notices.click_panel(card["warnings"])
-    # a read-only disk could not keep a scan (D102);
-    # a run that never finished counts from its start (D149)
+    # a read-only disk could not keep a scan (D102), nor could a full one
+    # (M193); a run that never finished counts from its start (D149)
     started = marker["started_at"] if marker else 0
     ran = last_ran(card["scan_at"], last_run, started)
     freed = freed_since(known.get("samples") or [], stored_ledger, ran, now)
-    card["exactness"]["scan_due"] = not (known or {}).get("readonly") and scan_due(
+    kept = not (known or {}).get("readonly") and not (known or {}).get("full")
+    card["exactness"]["scan_due"] = kept and scan_due(
         card["scan_at"], last_run, ex, cleanup, now, started, freed
     )
     reason = scan_reason(card["scan_at"], last_run, ex, cleanup, now, started, freed)
@@ -889,8 +1107,7 @@ def scan_fields(card, colour, size, settings_notice, now, known=None):
     # the review condition shows in the Glance only, never on the bar (D59)
     if review.holds(scan, size, load_state(state_file("review.json")), have):
         card["glance"]["footer_colour"] = "accent"
-    by_t = (load_state(state_file("expected.json")) or {}).get("by_t") or {}
-    expected = by_t.get(str(cleanup["t"])) if cleanup else None
+    expected = expected_figures().get(str(cleanup["t"])) if cleanup else None
     card["reclaim"] = views.reclaim_view(
         scan, now, cleanup, views.shared_readings(doc), have, expected,
         known.get("totals_only", False),
@@ -910,13 +1127,23 @@ def evaluate(doc, samples, sample, meta, settings, now, lane, rate):
     level = levels.next_level(doc["level"], sample["avail"], levels.lines(settings))
     eff = levels.effective(level, meta["pressure"])
     notes = []
-    kind = alerts.level_kind(doc["effective"], eff, doc["sent"], now)
-    if kind and settings["notifications"]:
+    said = levels.said(eff, sample["avail"]) == eff
+    kind, held = alerts.level_decision(
+        doc["effective"], eff, doc["sent"], doc["held"], now, said
+    )
+    if not settings["notifications"]:
+        # nothing is sent, and nothing waits to be
+        kind = held = None
+    if kind:
         cause = "metadata" if eff != level else "space"
         lead = trend.low_lead(lane) if kind == "low" else ""
         notes.append(alerts.level_note(kind, sample["avail"], cause, lead))
-        doc["sent"][kind] = now
     if not sample.get("fake"):
+        # M278: a level test (WORLDPOINT_FAKE_AVAIL) says its level and
+        # leaves no word of it: what was sent and what waits are the disk's
+        if kind:
+            doc["sent"][kind] = now
+        doc["held"] = held
         notes += lane_notes(doc, lane, rate, settings, now, bool(notes))
     doc.update(
         level=level, effective=eff, metadata=meta, updated=now, settings=settings
@@ -951,19 +1178,27 @@ def cmd_tick(now, settings, settings_notice, loaded=None):
     if readonly:
         return readonly_tick(now, settings, settings_notice, table, readonly)
     private_state()
-    with state_lock():
+    # the state files a full disk refused (M193): the tick goes on without
+    # them, and the level and the notes come from what it holds in memory
+    missed = []
+    with contextlib.ExitStack() as held:
+        lock_or_miss(held, missed)
         sample = take_sample(now)
-        append_sample(path, sample)
-        samples = compact_samples(path, load_samples(path), now)
+        samples = keep_sample(path, sample, now, missed)
         meta = levels.metadata(table, root)
-        doc, _ = alerts.load(state_file("alerts.json"))
+        doc, _ = last_alerts()
         series = forecast.ordered(samples, now)
         lane = forecast.slow_lane(samples, now, settings["critical"] * GIB, series)
         rate = forecast.fast_rate(samples, now, series)
+        was_totals = totals_only_of(doc.get("settings"))
         notes = evaluate(doc, samples, sample, meta, settings, now, lane, rate)
-        write_json(state_file("alerts.json"), doc)
+        save_alerts(doc, sample, missed)
+    if was_totals != settings["totals_only"]:
+        # the stored apps were joined under the other setting: they follow
+        # this tick, not the Service's next 6-hour run (M199)
+        FOLLOW.append("setting")
     known = {"table": table, "root": root, "series": series, "lane": lane, "rate": rate,
-             "readonly": []}  # fmt: skip
+             "readonly": [], "full": full_where(table) if missed else ""}  # fmt: skip
     card = build_card(samples, doc, True, settings, settings_notice, now, known)
     card["notify"] = [{"argv": alerts.argv(n, plugin_bin())} for n in notes]
     # a read-only state that cleared is ready to notify again (D102)
@@ -971,12 +1206,63 @@ def cmd_tick(now, settings, settings_notice, loaded=None):
     return card
 
 
+def lock_or_miss(held, missed):
+    """The state lock; none on a disk too full to make its file. A tick
+    without the lock writes no state file at all: no lock, no write."""
+    try:
+        held.enter_context(state_lock())
+    except OSError as e:
+        if not unsaved.full(e):
+            raise
+        missed.append(".lock")
+
+
+def keep_sample(path, sample, now, missed):
+    """Every sample, this one last. A disk too full to take it leaves it in
+    memory, after the one the last tick could not keep either."""
+    if not missed:
+        try:
+            append_sample(path, sample)
+        except OSError as e:
+            if not unsaved.full(e):
+                raise
+            missed.append("samples.jsonl")
+    if missed:
+        return [*samples_now(), sample]
+    samples = load_samples(path)
+    try:
+        return compact_samples(path, samples, now)
+    except OSError as e:
+        if not unsaved.full(e):
+            raise
+        missed.append("samples.jsonl")
+        return samples
+
+
+def save_alerts(doc, sample, missed):
+    """alerts.json. Where the disk was too full for it or for the sample,
+    both go to the runtime folder instead, for the next tick and for every
+    card until then; a tick that saved everything ends that."""
+    if ".lock" not in missed:
+        try:
+            write_json(state_file("alerts.json"), doc)
+        except OSError as e:
+            if not unsaved.full(e):
+                raise
+            missed.append("alerts.json")
+    folder = os.path.realpath(state_dir())
+    if missed:
+        unsaved.keep(folder, doc, sample)
+    else:
+        unsaved.clear(folder)
+
+
 def readonly_tick(now, settings, settings_notice, table, readonly):
     """A tick on a read-only disk (D102): nothing can be written, so the
     sample is shown but not kept, the levels stay as the last tick left them,
     and the one urgent notification goes out once per episode."""
-    samples = load_samples(state_file("samples.jsonl")) + [take_sample(now)]
-    doc, ok = alerts.load(state_file("alerts.json"))
+    samples = [*samples_now(), take_sample(now)]
+    doc, ok = last_alerts()
     known = {"table": table, "readonly": readonly}
     card = build_card(samples, doc, ok, settings, settings_notice, now, known)
     if health.first_notice(readonly):
@@ -993,14 +1279,27 @@ def readonly_tick(now, settings, settings_notice, table, readonly):
 EVERYTHING = ["/"]
 
 
+def no_key_twice(pairs):
+    """json's hook for an object: a key written twice is refused. json keeps
+    the last one, so `"paths"` twice would protect only the second list and
+    say nothing (M185)."""
+    doc = dict(pairs)
+    if len(doc) != len(pairs):
+        raise ValueError("a key is written twice")
+    return doc
+
+
 def protect_list():
-    """(protect.json's absolute paths, whether the file is there but cannot be
-    used). No file: nothing protected. A file that cannot be read, is not
-    {"paths": [...]}, or holds anything but absolute paths is invalid: the
-    user meant to protect something this cannot name, so everything is."""
+    """(the paths protect.json protects, whether the file is there but cannot
+    be used). No file: nothing protected. A file that cannot be read, is not
+    {"paths": [...]}, writes a key twice, or holds anything but absolute
+    paths is invalid: the user meant to protect something this cannot name,
+    so everything is. Each entry is protected under every spelling of it and
+    where it really leads, every link followed (M185): a text compare
+    protects nothing behind `//`, `..` or a link."""
     try:
         with open(protect_path(), encoding="utf-8") as f:
-            doc = json.load(f)
+            doc = json.load(f, object_pairs_hook=no_key_twice)
     except FileNotFoundError:
         return [], False
     except (OSError, ValueError):
@@ -1010,7 +1309,11 @@ def protect_list():
         isinstance(p, str) and p.startswith("/") for p in paths
     ):
         return EVERYTHING, True
-    return paths, False
+    try:
+        return categories.every_spelling(paths), False
+    except ValueError:
+        # a character no file name can hold (a NUL): no path this can name
+        return EVERYTHING, True
 
 
 def protected_paths():
@@ -1041,11 +1344,14 @@ def changed_marks():
     return changed.valid(load_state(state_file(changed.NAME)))
 
 
-def settle_changed(now):
-    """A full scan begun at `now` settles every older mark (M124). Called
-    under the state lock; written only when a mark goes."""
+def settle_changed(now, ended):
+    """A full scan that ran from `now` to `ended` settles every mark but
+    the ones made while it ran (M124): the older ones, and one dated past
+    its end by more than a clock may be out by, which a clock that ran
+    ahead wrote (M260). Called under the state lock; written only when a
+    mark goes."""
     doc = changed_marks()
-    left = changed.pruned(doc, now)
+    left = changed.pruned(doc, now, ended + units.FUTURE_SLACK)
     if left != doc:
         write_json(state_file(changed.NAME), left)
 
@@ -1072,8 +1378,8 @@ def lower_priority():
     return {"nice": os.nice(0), "io": io}
 
 
-# the runs of this process that wrote the scan's figures: main() starts the
-# apps join once after any (M135)
+# the runs of this process that wrote the scan's figures, or stored a changed
+# totals-only setting (M199): main() starts the apps join once after any (M135)
 FOLLOW = []
 JOIN_NICE = 10
 
@@ -1126,7 +1432,7 @@ def cmd_scan(now, settings, settings_notice, loaded=None):
     btrfs = ctx.fstype == "btrfs"
     status = measure.status() if btrfs else "absent"
     # after one timeout, the essentials only: no folder figures (D121)
-    essentials = exactness.retrying(load_state(state_file("measure.json")))
+    essentials = exactness.retrying(last_measure())
 
     def started():
         # the card as the helper starts: measuring, at once (D149)
@@ -1150,7 +1456,7 @@ def cmd_scan(now, settings, settings_notice, loaded=None):
     measured_scan = ctx.fstype == "ext4" or exact_ok
     with state_lock():
         if btrfs:
-            last = last_run(measured, now, load_state(state_file("measure.json")))
+            last = last_run(measured, now, last_measure())
             if last["exact_state"] == "ok" and not exact_ok:
                 # measured, but Usage could not go on disk (no sysfs): not a
                 # measured scan, so never shown as one (D78)
@@ -1179,7 +1485,9 @@ def cmd_scan(now, settings, settings_notice, loaded=None):
             )
             write_json(state_file("ledger.json"), doc)
             FOLLOW.append("scan")
-            settle_changed(now)
+            # by the seconds it ran, not the clock read again: a clock set
+            # right while it ran would date its end before its beginning
+            settle_changed(now, now + round(time.monotonic() - began))
             if measured_scan:
                 keep_ledger(doc, now)
             # a cleanup lowers the review baseline to the new reclaimable (D58)
@@ -1212,7 +1520,7 @@ def cmd_rescan(now, settings, settings_notice, loaded=None, only=()):
     exact = {}
     if ctx.fstype == "btrfs" and old.get("measured"):
         known["status"] = status = measure.status()
-        busy = run_now(load_state(state_file("measure.json")), now) == "running"
+        busy = run_now(last_measure(), now) == "running"
         if status == "current" and not busy:
             # the request alone, with no run marker: this is no scan, and a
             # marker with no measure.json after it would read as a run that
@@ -1225,25 +1533,32 @@ def cmd_rescan(now, settings, settings_notice, loaded=None, only=()):
     categories.apply_exact(cats, exact)
     with state_lock():
         old = load_state(state_file("scan.json"))
-        if old and isinstance(old.get("categories"), list):
+        merged = refreshed(old, cats, exact)
+        if merged is not None:
             # a cleanup logged since the scan takes its expected figure from
             # the rows as they were before it (D111)
             record_expected(old)
-            fresh = {c["id"]: c for c in cats}
-            rows = [fresh.pop(c["id"], c) for c in old["categories"]]
-            helper = old.get("measure")
-            if exact.get("state") == "ok" and isinstance(
-                (helper or {}).get("exact"), dict
-            ):
-                helper = {**helper, "exact": {**helper["exact"], "categories": {
-                    **(helper["exact"].get("categories") or {}), **exact["categories"]}}}  # fmt: skip
-            atomic_write(
-                state_file("scan.json"),
-                json.dumps({**old, "categories": [*rows, *fresh.values()], "measure": helper},
-                           indent=1) + "\n",
-            )  # fmt: skip
+            atomic_write(state_file("scan.json"), json.dumps(merged, indent=1) + "\n")
             FOLLOW.append("rescan")
     return cmd_card(now, settings, settings_notice, loaded, known)
+
+
+def refreshed(old, cats, exact):
+    """The stored scan with these rows measured again and the rest as the
+    scan left it; None before the first scan, and for a scan that is not as
+    written (M226): that one is left for the next whole scan."""
+    if not old or not isinstance(old.get("categories"), list):
+        return None
+    try:
+        fresh = {c["id"]: c for c in cats}
+        rows = [fresh.pop(c["id"], c) for c in old["categories"]]
+        helper = old.get("measure")
+        if exact.get("state") == "ok" and isinstance((helper or {}).get("exact"), dict):
+            helper = {**helper, "exact": {**helper["exact"], "categories": {
+                **(helper["exact"].get("categories") or {}), **exact["categories"]}}}  # fmt: skip
+    except NOT_AS_WRITTEN:
+        return None
+    return {**old, "categories": [*rows, *fresh.values()], "measure": helper}
 
 
 def keep_ledger(doc, now):
@@ -1262,17 +1577,21 @@ def record_expected(old):
     written: a later scan no longer holds the figures from before it."""
     if not old:
         return
-    doc = load_state(state_file("expected.json")) or {"schema": 1, "by_t": {}}
+    by_t = expected_figures()
     entries, _ = read_cleanups()
     added = False
-    for e in entries:
-        key = str(e["t"])
-        if e["t"] <= old["measured_at"] or key in doc["by_t"]:
-            continue
-        doc["by_t"][key] = cleanups.expected(e, old["categories"])
-        added = True
+    try:
+        for e in entries:
+            key = str(e["t"])
+            if e["t"] <= old["measured_at"] or key in by_t:
+                continue
+            by_t[key] = cleanups.expected(e, old["categories"])
+            added = True
+    except NOT_AS_WRITTEN:
+        # a scan that is not as written holds no figure to keep (M226)
+        return
     if added:
-        write_json(state_file("expected.json"), doc)
+        write_json(state_file("expected.json"), {"schema": 1, "by_t": by_t})
 
 
 def last_run(measured, now, before=None):
@@ -1324,10 +1643,10 @@ def cmd_viewed(now, settings, settings_notice, loaded=None):
 
 
 def cmd_card(now, settings, settings_notice, loaded=None, known=None):
-    """`loaded` is main()'s (doc, ok) of alerts.json."""
-    doc, ok = loaded or alerts.load(state_file("alerts.json"))
-    samples = load_samples(state_file("samples.jsonl"))
-    return build_card(samples, doc, ok, settings, settings_notice, now, known)
+    """`loaded` is main()'s (doc, ok) of the levels as the last tick left
+    them (last_alerts)."""
+    doc, ok = loaded or last_alerts()
+    return build_card(samples_now(), doc, ok, settings, settings_notice, now, known)
 
 
 def parser():
@@ -1373,7 +1692,7 @@ def main(argv=None):
         return 2
     if args.verb == "preview":
         return cmd_preview(args)
-    loaded = alerts.load(state_file("alerts.json"))
+    loaded = last_alerts()
     settings, settings_notice = settings_from(args, loaded[0].get("settings"))
     if args.verb == "report":
         return run_report(
@@ -1401,6 +1720,12 @@ def main(argv=None):
         text = str(e).splitlines()[0] if str(e) else type(e).__name__
         print(json.dumps(base_card(now, "error", text), ensure_ascii=False))
         return 1
+    except Exception as e:  # noqa: BLE001 (whatever it is, a card says so)
+        # nothing ends in a traceback (M226): the Service would have only
+        # its last line, and no card at all
+        text = f"{type(e).__name__}: {e}".splitlines()[0]
+        print(json.dumps(base_card(now, "error", text), ensure_ascii=False))
+        return 1
     print(json.dumps(card, ensure_ascii=False), flush=True)
     if FOLLOW:
         follow_with_join()
@@ -1418,9 +1743,12 @@ def preview_known(spec):
         "source": "/dev/preview",
         "subvol": "/@",
     }
+    # a full disk as preview.json gives it, never from the runtime folder (M193)
+    full = spec.get("full") if spec.get("full") in notices.FULL_FACTS else ""
     # the helper's run as preview.json gives it, never from a pid (D149)
     return {"table": [root], "root": root, "status": spec.get("status", "current"),
             "run": spec.get("run", ""),
+            "full": full,
             "readonly": list(spec.get("readonly") or []), "boot": spec.get("boot"),
             "disktree": bool(spec.get("disktree", True))}  # fmt: skip
 
@@ -1449,20 +1777,24 @@ def cmd_preview(args):
     return 0
 
 
-def report_doc(now, settings, loaded=None, path=None):
-    samples = load_samples(state_file("samples.jsonl"))
+def report_doc(now, settings, loaded=None, path=None, stored=None):
+    """`stored`: the (scan, ledger) to report from, where the caller has
+    them (run_report, M226); else the stored ones."""
+    samples = samples_now()
     latest = newest(samples, now)
-    doc, ok = loaded or alerts.load(state_file("alerts.json"))
+    doc, ok = loaded or last_alerts()
     level = "unknown"
     if latest is not None:
         level = card_level(doc, ok, latest["avail"], settings)[1]
     lane = forecast.slow_lane(samples, now, settings["critical"] * GIB)
-    scan = guarded(load_state(state_file("scan.json")))
-    last = load_state(state_file("measure.json"))
+    if stored is None:
+        stored = load_state(state_file("scan.json")), load_state(state_file("ledger.json"))  # fmt: skip
+    scan = guarded(stored[0])
+    last = last_measure()
     ex = exactness_now(scan, last)
     # the ledger's sizes are on disk only where the card shows them (D78);
     # the scan's rows say "not measured" themselves
-    ledger_doc = load_state(state_file("ledger.json")) if ex["full"] else None
+    ledger_doc = stored[1] if ex["full"] else None
     # each candidate path's subvolume, and whether the root snapshots hold it (D87)
     table = mounts.read()
     layout = (table, report.snapper_subvolume(walk_root()))
@@ -1471,8 +1803,9 @@ def report_doc(now, settings, loaded=None, path=None):
     out = report.build(latest, level, settings, lane, scan, ledger_doc,
                        os.path.expanduser("~"), [] if protect_invalid else protected,
                        now, read_cleanups(),
-                       layout, (load_state(state_file("expected.json")) or {}).get("by_t"),
-                       os.path.abspath(path) if path else None, health_now)  # fmt: skip
+                       layout, expected_figures(),
+                       os.path.abspath(path) if path else None, health_now,
+                       avail_now())  # fmt: skip
     reason = (last or {}).get("reason", "") if ex["mode"] == "refused" else ""
     out["exactness"] = {"mode": ex["mode"], "line": "" if ex["full"] else ex["text"],
                         "reason": reason}  # fmt: skip
@@ -1482,15 +1815,21 @@ def report_doc(now, settings, loaded=None, path=None):
 
 def run_report(now, settings, form, out, loaded=None, topic=""):
     """Print the report, or write it atomically to `out`: a reader of `out`
-    never sees half a report."""
-    try:
-        doc = report_doc(now, settings, loaded, out)
+    never sees half a report. From as much of the stored scan and ledger as
+    the report can be built and written out from (M226)."""
+
+    def build(scan, ledger_doc):
+        doc = report_doc(now, settings, loaded, out, (scan, ledger_doc))
         if form == "md":
-            text = report.md(doc)
-        elif form == "goal":
-            text = report.prompt_lines(doc, topic) + "\n"
-        else:
-            text = json.dumps(doc, indent=1, ensure_ascii=False) + "\n"
+            return report.md(doc)
+        if form == "goal":
+            return report.prompt_lines(doc, topic) + "\n"
+        # a listed name may hold bytes that are not UTF-8 (M189)
+        return filenames.json_text(doc, indent=1) + "\n"
+
+    try:
+        scan = load_state(state_file("scan.json"))
+        text = readable(build, scan, load_state(state_file("ledger.json")))
         if out:
             atomic_write(out, text)
         else:

@@ -27,10 +27,22 @@ Item {
     // A login shell, so the Omarchy commands and the user's PATH are found.
     readonly property var loginShell: ["bash", "-lc", 'exec "$@"', "bash"]
 
+    // M253: no run of the engine is without a limit. A first tick that never
+    // exited left "Disk space is starting" on the card for good, and a scan
+    // that never exited kept "Scan now" from starting another. `timeout`
+    // ends the run and all it started. In seconds: a tick or a card takes
+    // one; a scan takes its walk and the helper's 11 minutes at most, and
+    // is given two hours, because a scan cut short has measured nothing.
+    property int runLimit: 120
+    property int scanLimit: 2 * 3600
+    function limited(seconds, command) {
+        return ["timeout", String(seconds)].concat(command);
+    }
+
     // An engine verb with the widget settings, and its run: the card it prints
     // is accepted (with its notifications only from a tick).
     function engineCmd(verb) {
-        return [root.python, root.enginePath, verb].concat(root.settingArgs());
+        return root.limited(verb === "scan" ? root.scanLimit : root.runLimit, [root.python, root.enginePath, verb].concat(root.settingArgs()));
     }
     component EngineProc: Process {
         id: proc
@@ -352,7 +364,7 @@ Item {
             root.tick();
             return;
         }
-        previewProc.command = [root.python, root.enginePath, "preview", root.previewRoot + "/" + name];
+        previewProc.command = root.limited(root.runLimit, [root.python, root.enginePath, "preview", root.previewRoot + "/" + name]);
         previewProc.running = true;
     }
 

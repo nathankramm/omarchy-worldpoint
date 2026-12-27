@@ -8,9 +8,10 @@ them, and each is checked here, value by value, before it is used:
                   state and what it saw since (`left_ok`). Strict: one
                   wrong value and the whole hand-over is refused, and the
                   ledger carries on from the day files as after a crash.
-    a day file    its runs, before a reader or the tick works with them
-                  (`day_runs_ok`). Lenient: only what the code needs so as
-                  not to stop on it. A file an older version wrote passes.
+    a day file    its runs and the values beside them, before a reader or
+                  the tick works with them (`day_ok`). Lenient: only what
+                  the code needs so as not to stop on it. A file an older
+                  version wrote passes.
     runs to write before they are added to a day file (`follows`): each one
                   whole, in order, and after everything the file holds, so
                   no minute is ever written twice.
@@ -21,18 +22,25 @@ hand-over refused: Not recorded); in the lenient one it costs the ledger
 taken up once, lenient for what is read every minute.
 """
 
-import math
+import sys
 
 import minutes
 
 LAST_MOMENT = 10**11  # seconds: far past any date a clock here can hold
+BIGGEST = sys.float_info.max  # past it an integer is no number a clock sums
 STATE_KEYS = ("v", "last", "scan", "counters", "input", "changes", "acc", "pending",
               "next", "day", "start", "open", "unwritten", "closing", "written",
               "rebuilt", "last_apps", "capped", "seen")  # fmt: skip
 
 
 def num(x):
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    """A number the tick can reckon with: no nan, no infinity, and no
+    integer past what a float holds (M250). Compared, never asked
+    `math.isfinite`: that raises for such an integer, the check then
+    stopped where it should have said no, and so did every tick."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return False
+    return -BIGGEST <= x <= BIGGEST
 
 
 def whole(x):
@@ -158,6 +166,23 @@ def day_runs_ok(doc):
     return listing(doc.get("runs"), run_ok) and maybe(doc.get("open"), run_ok)
 
 
+def day_ok(doc, day):
+    """Whether the day file named `day` can be worked with (M245): its runs,
+    and the values beside them that the code reads as they come. The day it
+    says it is, where it starts and ends, the clock it was last written
+    under, the agents whose store was read in part. Lenient about what a
+    file leaves out, never about a value of another kind: one of those
+    stopped every tick."""
+    return (
+        day_runs_ok(doc)
+        and doc.get("day") == day
+        and maybe(doc.get("start"), minute)
+        and maybe(doc.get("end"), minute)
+        and maybe(doc.get("clock"), clock_ok)
+        and maybe(doc.get("capped"), lambda agents: listing(agents, text))
+    )
+
+
 def in_order(runs, after=0):
     """Whether the runs follow one another, none before `after`: no minute twice."""
     t = after
@@ -221,6 +246,7 @@ def acc_ok(acc):
             seen_ok(a)
             and mapping(a.get("busy"), lambda v: listing(v, amount, 2))
             and mapping(a.get("agent_bytes"), amount)
+            and maybe(a.get("paused"), flag)
         ),
     ) and all(k == str(a["m"]) for k, a in acc.items())
 
@@ -232,6 +258,9 @@ def raw_ok(raw):
         and mapping(raw.get("agent_io"), lambda io: listing(io, flag, 2))
         and flag(raw.get("paused"))
         and raw.get("input") in (True, None)
+        # M277: a minute nobody saw, waiting in its place with its label
+        and raw.get("blank") in (None, "not_recorded", "asleep")
+        and maybe(raw.get("placed"), flag)
     )
 
 
@@ -265,6 +294,24 @@ def timeline_ok(state):
     return state["next"] is None or state["next"] >= t
 
 
+def wait_ok(w):
+    """The clock waited for (M276): the reading recording stopped at (a
+    tick's, a day file's, or none for a file that kept none), how long a
+    killed shell may have run on after it, and the ticks in a row."""
+    return (
+        isinstance(w, dict)
+        and (w.get("since") == {} or clock_ok(w.get("since")))
+        and amount(w.get("still"))
+        and (whole(w.get("ticks")) and w["ticks"] >= 0)
+    )
+
+
+def jump_ok(j):
+    """A clock set ahead, as the tick remembers it (M276): which start's,
+    and where the wall clock stood against the boot clock before."""
+    return isinstance(j, dict) and text(j.get("boot_id")) and num(j.get("offset"))
+
+
 def state_ok(state, version):
     """Whether a state is one a tick of this version returned, value by value."""
     if not isinstance(state, dict) or state.get("v") != version:
@@ -291,6 +338,9 @@ def state_ok(state, version):
         and listing(state["capped"], text)
         and maybe(state["seen"], lambda s: listing(s, lambda _: True, 2)
                   and day_name(s[0]) and maybe(s[1], moment))
+        # M276: a state from before them has neither
+        and maybe(state.get("wait"), wait_ok)
+        and maybe(state.get("jump"), jump_ok)
         and timeline_ok(state)
     )  # fmt: skip
 

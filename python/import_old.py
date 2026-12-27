@@ -207,7 +207,11 @@ def write_names(plan):
 
 
 def lines_of(data):
-    return (data or b"").decode("utf-8", errors="replace").splitlines()
+    """The file's lines, each ended by a newline and by nothing else
+    (M261): a line may hold U+2028 or a carriage return, which
+    str.splitlines cuts at, and a line of ours is written back as it was."""
+    lines = (data or b"").decode("utf-8", errors="replace").split("\n")
+    return lines[:-1] if lines[-1] == "" else lines
 
 
 def sample_of(line):

@@ -2,8 +2,11 @@
 
 alerts.json remembers the level and when each notification was last sent, so
 a shell restart, which reruns Service and its first tick, never sends a
-notification twice. A notification goes out only on a move into a WORSE
-level; improving is silent. Critical repeats at most once a day (D13).
+notification twice. A notification goes out on a move into a WORSE level;
+improving is silent. Each level's repeats at most once a day (D13 for
+Critical, M263 for Low and Blocked): one that limit holds back is kept as
+`held`, and goes out when its day has passed if the level still holds, or
+gives way at once to a worse level's (M278).
 """
 
 import json
@@ -12,7 +15,10 @@ import levels
 import units
 
 SCHEMA = 1
-CRITICAL_REPEAT = 86400
+# a level entered again within this long of its own last notification sends
+# nothing new: a disk going in and out of a level says it once a day
+LEVEL_REPEAT = 86400
+NOTED = ("low", "critical", "blocked")  # the levels that have a notification
 APP_NAME = "Worldpoint"
 GLYPH = "\uf0a0"  # a plain drive outline,  (D41: picked over nf-md-harddisk in P7)
 
@@ -23,6 +29,7 @@ def empty():
         "level": "fine",
         "effective": "fine",
         "sent": {},
+        "held": None,
         "slow": {"armed": True},
         "fast": {"last_check": None, "last_fire": 0},
         "metadata": None,
@@ -39,6 +46,12 @@ def load(path):
             doc = json.load(f)
     except (OSError, ValueError):
         return empty(), False
+    return checked(doc)
+
+
+def checked(doc):
+    """(doc, ok) for a document read back, from alerts.json or from what a
+    tick kept when the disk was too full for it (M193): one check for both."""
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
         return empty(), False
     base = empty()
@@ -47,6 +60,12 @@ def load(path):
         return empty(), False
     if not isinstance(base["sent"], dict):
         base["sent"] = {}
+    if not isinstance(base["held"], str) or base["held"] not in NOTED:
+        # nothing waits (M226: a value nobody wrote there too)
+        base["held"] = None
+    if not levels.metadata_as_written(base["metadata"]):
+        # the next tick's check writes it again (M226)
+        base["metadata"] = None
     if not isinstance(base["slow"], dict):
         base["slow"] = {"armed": True}
     if not isinstance(base["fast"], dict) or not valid_check(
@@ -64,16 +83,45 @@ def valid_check(check):
     )
 
 
-def level_kind(prev, new, sent, now):
-    """The level notification to send on a move from `prev` to `new`, or None."""
-    if levels.rank(new) <= levels.rank(prev) or new in ("fine", "watch"):
-        return None
-    if (
-        new == "critical"
-        and now - sent.get("critical", -CRITICAL_REPEAT) < CRITICAL_REPEAT
-    ):
-        return None
-    return new
+def sent_at(sent, kind):
+    """When `kind` was last sent, or None: never, or a value nobody wrote
+    there, read as if it had never been sent (M226)."""
+    t = sent.get(kind)
+    return t if isinstance(t, (int, float)) else None
+
+
+def in_its_day(sent, kind, now):
+    """Whether `kind` was last sent under a day ago (M263). One dated after
+    now was sent while the clock ran ahead and holds nothing back."""
+    last = sent_at(sent, kind)
+    return last is not None and 0 <= now - last < LEVEL_REPEAT
+
+
+def level_decision(prev, new, sent, held, now, said=True):
+    """(the level notification to send now or None, the level whose
+    notification waits or None), as the level goes from `prev` to `new`.
+
+    A move into a worse level sends that level's notification, unless it
+    is within a day of its own last one (M263): then it is `held` back.
+    What is held back is not lost (M278): it goes out once its day has
+    passed, if that level still holds; it is dropped when the level gets
+    better than it; and when the level gets worse than it, the worse
+    level's notification goes out at once, its own day or not: nothing
+    has been said of this fall yet. `said`: whether `new` is the level as
+    it is said just now. Blocked kept above Omarchy's line is not (M262),
+    and "Updates blocked" does not go out while they are not."""
+    if new not in NOTED:
+        return None, None
+    if held is not None and levels.rank(new) < levels.rank(held):
+        held = None
+    if levels.rank(new) > levels.rank(prev):
+        past_held = held is not None and levels.rank(new) > levels.rank(held)
+        if past_held or not in_its_day(sent, new, now):
+            return new, None
+        return None, new
+    if held == new and said and not in_its_day(sent, new, now):
+        return new, None
+    return None, held
 
 
 # One verb on every toast that opens Cleanup (D66, D146).

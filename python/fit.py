@@ -127,9 +127,17 @@ def soon(report, avail, left, lines):
     return SOON.format(line=name, days=days_text(max(1, days)))
 
 
-def fit(report, words):
+def free_now(report):
+    """Free space to answer for: what the engine read as it made the
+    report (M255), else its newest sample's. The sample is up to 15
+    minutes old, and a download running since then is not in it."""
     disk = report.get("disk") or {}
-    avail = disk.get("avail")
+    now = disk.get("avail_now")
+    return now if whole(now) else disk.get("avail")
+
+
+def fit(report, words):
+    avail = free_now(report)
     out = {"schema": SCHEMA, "state": "ok", "size_text": "", "fits": None,
            "left_free_text": "", "crosses": "", "answer": "", "soon": "",
            "question": ""}  # fmt: skip

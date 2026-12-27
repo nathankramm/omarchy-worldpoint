@@ -236,8 +236,10 @@ few fixed spellings are kept); org.omarchy.<command> the command's name by
 id it extends, else, where its last part is a terminal app's command, what
 that command reads by (2)-(4c) (org.preview.btop reads as btop does, M151),
 else that part as words ("Nautilus"); a
-word with a dot that
-is no id, and a command found on the PATH, "Terminal"; a word with a capital
+word with a dot that is no id, when it ends as a script or a built program
+does (deploy.sh, a.out) or the PATH can run it, and a command found on the
+PATH, "Terminal"; any other word with a dot cleaned ("Launcher Exe", M252);
+a word with a capital
 or a space itself; any other word cleaned ("Budget Now Login"). Keys with
 the same label are one
 row. "hide" (same matching) folds an app into Other; so do apps under a
@@ -387,11 +389,19 @@ def js_round(x):
 # ---- history ------------------------------------------------------------------
 
 
-def as_ms(v):
-    """A non-negative integer millisecond count, or 0 for anything else."""
+MOST_A_DAY = ledger_view.MOST_MS  # M250: no day's number is above it
+MOST_A_MONTH = 31 * MOST_A_DAY  # a month kept as one number (before 0.9)
+
+
+def as_ms(v, most=MOST_A_DAY):
+    """A stored time as whole milliseconds, or 0 for what is no time: no
+    number, none above 0, or more than `most` (M250: what a day can hold,
+    unless the number is a whole month's)."""
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return 0
-    if not math.isfinite(v) or v <= 0:
+    # compared, never asked whether it is finite: that question raises for
+    # an integer no float can hold, and nan is on neither side of a number
+    if not 0 < v <= most:
         return 0
     return int(v)
 
@@ -530,8 +540,7 @@ def sanitize(doc):
             and all(
                 isinstance(h, (int, float))
                 and not isinstance(h, bool)
-                and math.isfinite(h)
-                and h >= 0
+                and 0 <= h <= MOST_A_DAY  # M250: compared, as in as_ms
                 for h in hours
             )
         ):
@@ -554,8 +563,8 @@ def sanitize(doc):
         month_ok = (
             isinstance(k, str) and MONTH_KEY_RE.match(k) and 1 <= int(k[5:]) <= 12
         )
-        if month_ok and as_ms(ms) > 0:
-            months[k] = as_ms(ms)
+        if month_ok and as_ms(ms, MOST_A_MONTH) > 0:
+            months[k] = as_ms(ms, MOST_A_MONTH)
     return {"days": days, "years": years, "months": months}
 
 
@@ -2272,7 +2281,7 @@ def report(hist, now, scope, names):
     if scope == "today":
         lines = [f"{pill(today)}  {fmt(day_total(hist, today))}"]
         for r in day_rows(hist, today, names):
-            lines.append(f"  {r['name']:<28} {r['value_text']}")
+            lines.append(f"  {seen(r['name']):<28} {r['value_text']}")
         return lines
     lumps = month_lumps(hist, today)
     if scope == "week":
@@ -2615,7 +2624,7 @@ def audit_all(hist, names, now):
 
 
 def audit_row_name(r):
-    return f"{r['name']} (hidden)" if r["hidden"] else r["name"]
+    return f"{seen(r['name'])} (hidden)" if r["hidden"] else seen(r["name"])
 
 
 def audit_text(p):
@@ -2637,16 +2646,48 @@ def audit_text(p):
     return lines
 
 
-UNSEEN = ("Cc", "Cf", "Cs", "Zl", "Zp")
-
-
 def unseen(ch):
     """A character a reader would not see as itself: a control (a newline
-    too), a bidi or other invisible format character, a line separator, a lone
-    surrogate."""
-    import unicodedata  # only a report needs it: the card never pays for it
+    too), a bidi, zero-width or tag character, a separator, a variation
+    selector, a filler, private use, a lone surrogate. The one test for
+    both halves is python/names.py's (M190)."""
+    import names as filenames  # only a name that is not plain ASCII pays for it
 
-    return unicodedata.category(ch) in UNSEEN
+    return filenames.odd(ch)
+
+
+def seen(text):
+    """A name in a plain line for a terminal: what nobody can see as JSON's
+    escape for it, so a key read off `keys` is still the exact key between
+    the quotes of names.json (M190). Plain ASCII, nearly every name, is
+    handed back as it is."""
+    if text.isascii() and text.isprintable():
+        return text
+    import names as filenames
+
+    return filenames.seen(text)
+
+
+def json_line(doc):
+    """A document as the one line the engine prints: a name's characters
+    nobody can see as JSON's escapes, read back the same (M190)."""
+    import names as filenames
+
+    return filenames.json_text(doc)
+
+
+def as_key(key):
+    """A stored key as names.json takes it between its quotes: what nobody
+    can see, a quote and a backslash as JSON writes them, so the key read
+    off `keys` is the exact key (M190)."""
+    return json_line(key)[1:-1]
+
+
+def code_point(ch):
+    """A character as its code point: four hex digits, or eight above
+    U+FFFF, where four would leave the fifth to read as the next character."""
+    o = ord(ch)
+    return f"\\U{o:08x}" if o > 0xFFFF else f"\\u{o:04x}"
 
 
 def md_cell(text):
@@ -2654,7 +2695,7 @@ def md_cell(text):
     calls itself: a newline in one would write its own lines into the report
     (a heading, a table, a command), so every unseen character is shown as its
     code point, and a pipe cannot end the cell."""
-    text = "".join(f"\\u{ord(ch):04x}" if unseen(ch) else ch for ch in text)
+    text = "".join(code_point(ch) if unseen(ch) else ch for ch in text)
     return text.replace("|", "\\|")
 
 
@@ -2669,7 +2710,7 @@ def md_name(text):
     and inside one code span no backtick in it can end, so Markdown in a name
     (a picture, a link, a heading) is never live and a long one cannot pose as
     instructions (M50)."""
-    shown = "".join(f"\\u{ord(ch):04x}" if unseen(ch) else ch for ch in text)
+    shown = "".join(code_point(ch) if unseen(ch) else ch for ch in text)
     if len(shown) > NAME_CAP:
         import hashlib  # only a report needs it
 
@@ -2770,7 +2811,7 @@ def keys_table(hist, now, days, names):
             notes.append("case")
         if k in names.hidden:
             notes.append("hidden")
-        line = f"{k:<32}  {fmt(ms):>10}  {label:<20}  {source:<8}  {' '.join(notes)}"
+        line = f"{as_key(k):<32}  {fmt(ms):>10}  {seen(label):<20}  {source:<8}  {' '.join(notes)}"
         out.append(line.rstrip())
     return out
 
@@ -2780,7 +2821,7 @@ def log_line(hist, date_str, names):
     if d is None:
         raise ValueError("--date must be YYYY-MM-DD")
     rows = day_rows(hist, d, names)
-    parts = [f"{r['name']} {r['value_text']}" for r in rows]
+    parts = [f"{seen(r['name'])} {r['value_text']}" for r in rows]
     tail = (" · " + ", ".join(parts)) if parts else ""
     return f"- {day_key(d)} {WEEKDAYS[d.weekday()]} · {fmt(day_total(hist, d))}{tail}"
 
@@ -2817,7 +2858,7 @@ def audit_report(ap, args, hist, now, names):
     except ValueError as err:
         ap.error(f"not a valid period: {err}")
     if args.json:
-        return [json.dumps(doc, ensure_ascii=False)]
+        return [json_line(doc)]
     if args.md:
         return audit_md(doc, now, title)
     return (
@@ -2943,7 +2984,7 @@ def main(argv=None):
                 if args.page is not None
                 else empty_card("error", now)
             )
-        print(json.dumps(card, ensure_ascii=False))
+        print(json_line(card))
         return 0
 
     now = parse_now(args.as_of)
@@ -2960,13 +3001,9 @@ def main(argv=None):
         lines = audit_report(ap, args, hist, now, names)
     elif args.verb == "apps":
         doc = apps_doc(hist, now.date(), ignored_apps(args.names), names)
-        lines = [json.dumps(doc, ensure_ascii=False)]
+        lines = [json_line(doc)]
     elif args.verb == "ledger":
-        lines = [
-            json.dumps(
-                ledger_figures(hist, now, names, args.page or ""), ensure_ascii=False
-            )
-        ]
+        lines = [json_line(ledger_figures(hist, now, names, args.page or ""))]
     elif args.verb == "keys":
         lines = keys_table(hist, now, max(1, args.days), names)
     else:

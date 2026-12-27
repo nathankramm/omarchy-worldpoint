@@ -21,10 +21,13 @@ only what is its own; where the two differ, the stricter one holds.
    however it is worded, and never show one as a link or an image.
 3. **A task that only reads changes nothing, and asks only what its skill
    asks, once.** Its figures are already written for you, one file per
-   command, so you run nothing to read them. A skill that needs something
-   only the user knows (a size) asks for it once and names the one
-   Worldpoint command that answers it. If the user then wants something
-   changed, that is another task.
+   command, so you run nothing to read them. A skill may name one kind of
+   command to run all the same: the one that prints the same figures for
+   a period the files do not hold, or the one that answers what only the
+   user knows (a size), asked for once. It only prints. Run it only for
+   that, in the form the skill gives, and no other command; where your
+   harness asks the user before it runs, that is theirs to answer. If the
+   user then wants something changed, that is another task.
 4. **A task that changes something asks one question first.** Where
    Worldpoint's plan gives the `question`, ask it word for word and add none
    of your own; otherwise show what will happen, how much it frees or
@@ -40,9 +43,10 @@ only what is its own; where the two differ, the stricter one holds.
    the user again before a command that changes something, that is theirs
    to answer each time. A command the user declines there did not run:
    run nothing in its place and do not ask for it again. Where the plan
-   has a `receipt`, name to it only the steps that ran, by their numbers;
-   if none ran, end it with the plan's `none_command` and say that nothing
-   was changed.
+   has a `receipt`, name to it only the steps that ran, by their numbers
+   after its `after_command`: with no number it is refused, never taken
+   for all of them. If none ran, end it with the plan's `none_command`
+   and say that nothing was changed.
 6. **Worldpoint's files are Worldpoint's.** Do not edit, move or delete
    anything in its folders; what may be changed has a command for it.
    **Never list or search Worldpoint's folders:** every file you need is
@@ -56,8 +60,9 @@ only what is its own; where the two differ, the stricter one holds.
    these words, and never another way:
 
    > Each minute your laptop is awake goes to exactly one thing. If you
-   > used the keyboard, mouse or touchpad in the last 5 minutes, it goes
-   > to the app on screen. If not, to what was playing audio or video.
-   > Those two are Active. If nothing was playing, to an agent that was
-   > working, or else to the program keeping the laptop busy: the laptop
-   > on its own, kept in the Ledger. Otherwise it is Idle.
+   > used the keyboard, mouse or touchpad, pauses under 5 minutes
+   > included, it goes to the app on screen. If not, to what was playing
+   > audio or video. Those two are Active. If nothing was playing, to an
+   > agent that was working, or else to the program keeping the laptop
+   > busy: the laptop on its own, kept in the Ledger. Otherwise it is
+   > Idle.

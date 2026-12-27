@@ -63,6 +63,23 @@ Item {
     property string asking: ""
     onViewChanged: ask.asking = ""
     onTabChanged: ask.asking = ""
+    // M217: a question takes no answer in its first moment. The second
+    // click of a double click lands where its yes has just appeared, and
+    // would answer it before it was read.
+    property bool armed: false
+    onAskingChanged: {
+        ask.armed = false;
+        if (ask.asking !== "")
+            armTimer.restart();
+        else
+            armTimer.stop();
+    }
+    Timer {
+        id: armTimer
+        // the time in which a second click still makes a double click
+        interval: 400
+        onTriggered: ask.armed = true
+    }
 
     signal tabChosen(string tab)
     signal viewChosen(string view)
@@ -164,6 +181,8 @@ Item {
                 action: true
                 clickable: row.asked && !ask.busy
                 onActivated: {
+                    if (!ask.armed)
+                        return;
                     ask.asking = "";
                     row.confirmed();
                 }
@@ -176,7 +195,10 @@ Item {
                 text: row.no
                 action: true
                 clickable: row.asked
-                onActivated: ask.asking = ""
+                onActivated: {
+                    if (ask.armed)
+                        ask.asking = "";
+                }
             }
         }
         MouseArea {
@@ -288,6 +310,38 @@ Item {
 
         PageHead {
             title: ask.settings ? ask.settings.title : ""
+        }
+
+        // Lines out of order (set so in Omarchy's own settings, which knows
+        // each range and not the order): the Space page's own warning, above
+        // the rows, in the engine's words (M232). A page from a Service
+        // loaded before this field has none, and paints none.
+        Column {
+            id: outOfOrder
+            readonly property string fact: ask.settings && ask.settings.warning_title ? ask.settings.warning_title : ""
+            visible: outOfOrder.fact !== ""
+            width: parent.width
+            bottomPadding: Style.space(4)
+            spacing: Style.space(2)
+
+            CardText {
+                objectName: "warningFact"
+                cardStyle: ask.cardStyle
+                width: parent.width
+                text: outOfOrder.fact
+                font.pixelSize: ask.cardStyle.titleSize
+                font.bold: true
+                elide: Text.ElideRight
+            }
+            CardText {
+                objectName: "warningMeaning"
+                cardStyle: ask.cardStyle
+                width: parent.width
+                text: ask.settings && ask.settings.warning_text ? ask.settings.warning_text : ""
+                wrapMode: Text.WordWrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+            }
         }
 
         Repeater {

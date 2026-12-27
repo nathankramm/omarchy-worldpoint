@@ -44,7 +44,7 @@ CAPTION = "what now"
 # guess of how long, and nothing the user did not ask
 MEASURING = "This may take a few minutes."
 # the order warnings are shown in: the gravest first
-ORDER = ("readonly", "metadata", "blocked", "critical", "boot", "low", "slow",
+ORDER = ("readonly", "full", "metadata", "blocked", "critical", "boot", "low", "slow",
          "failed", "measuring", "link", "shared", "refused", "update",
          "protect", "settings")  # fmt: skip
 # what a click on the bar icon does for the first warning (D131)
@@ -70,6 +70,13 @@ LEVEL_WORDS = {
                 "They need 10 GiB free. Space freed now unblocks them.",
                 "Updates need 10 GiB free."),
 }  # fmt: skip
+# A write of Worldpoint's own state found no room (M193). "here": on the
+# disk whose free space the card shows; "elsewhere": the state folder is on
+# another one, and the figure beside the warning is not that disk's.
+FULL_FACTS = {"here": "The disk is full",
+              "elsewhere": "The disk Worldpoint saves to is full"}  # fmt: skip
+FULL_MEANING = "Saving fails until some space is freed."
+FULL_GLANCE = "Saving fails until space is freed."
 # the README's sections the links open (bin/worldpoint-space readme)
 README = {"link": "symlinks", "shared": "other-users", "refused": "exact-sizes",
           "settings": "settings", "protect": "protect"}  # fmt: skip
@@ -104,6 +111,12 @@ def readonly_warning(paths, bin_path):
     return warning("readonly", f"{health.is_are(paths)[0].upper()}{health.is_are(paths)[1:]}",
                    "Your files are safe to read; saving fails until a restart.",
                    "Saving fails until a restart.", links, urgent=True)  # fmt: skip
+
+
+def full_warning(where):
+    """M193: no link of its own. The report an AI would be handed cannot be
+    written either, and the level's warning under it has What now."""
+    return warning("full", FULL_FACTS[where], FULL_MEANING, FULL_GLANCE, urgent=True)
 
 
 def level_warning(level, bin_path):
@@ -161,14 +174,17 @@ def exactness_warning(ex, measured_at, bin_path):
 
 
 def build(level, metadata, readonly, boot, boot_limit, ex, measured_at, settings_notice,
-          bin_path, protect_invalid=False):  # fmt: skip
-    """[warning], gravest first: a read-only / or /home (D102), metadata
+          bin_path, protect_invalid=False, full=""):  # fmt: skip
+    """[warning], gravest first: a read-only / or /home (D102), a disk too
+    full to save to (`full`: "here" or "elsewhere", M193), metadata
     lifting the level, the level itself from Low, /boot from its limit
     (D103), the exactness issue, invalid settings. The first carries the
     click hint in its Glance line (D131)."""
     out = []
     if readonly:
         out.append(readonly_warning(readonly, bin_path))
+    if full:
+        out.append(full_warning(full))
     if metadata:
         out.append(warning("metadata", "Metadata is nearly full",
                            "Writes can fail while free space still shows.",
@@ -198,6 +214,10 @@ def build(level, metadata, readonly, boot, boot_limit, ex, measured_at, settings
                            [what_now("settings"), readme(bin_path, "settings", HOW)]))  # fmt: skip
     out.sort(key=lambda w: ORDER.index(w["id"]))
     hint = HINTS.get(out[0]["id"], DETAILS) if out else ""
+    if out and out[0]["id"] == "full" and level in LEVEL_WORDS:
+        # a full disk opens no panel of its own: the click is the level's,
+        # Cleanup from Low on (D117)
+        hint = CLEAN_UP
     if hint:
         out[0]["glance"] += " " + hint
     return out

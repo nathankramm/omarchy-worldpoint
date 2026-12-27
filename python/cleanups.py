@@ -74,9 +74,10 @@ def check(row):
 
 def parse(text):
     """(entries in file order, skipped [{line, reason}]); blank lines are
-    neither."""
+    neither. A line ends at a newline and nowhere else (M261): a path may
+    hold U+2028, U+2029 or U+0085, which str.splitlines cuts at too."""
     entries, skipped = [], []
-    for n, line in enumerate(text.splitlines(), 1):
+    for n, line in enumerate(text.split("\n"), 1):
         if not line.strip():
             continue
         try:

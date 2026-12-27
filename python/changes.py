@@ -58,8 +58,43 @@ def snapshot(doc):
     }  # fmt: skip
 
 
+def as_written(doc):
+    """Whether a kept ledger is as `snapshot` writes it (M229): its time a
+    whole number, each row an id and a label with a whole size, each folder
+    of a row a path with one. As its readers take it: a copy from before
+    D118 keeps no folders, and a row with no size counts as 0."""
+    if not isinstance(doc, dict) or doc.get("schema") != 1:
+        return False
+    if not units.whole(doc.get("measured_at"), 0):
+        return False
+    rows = doc.get("rows")
+    return isinstance(rows, list) and all(row_as_written(r) for r in rows)
+
+
+def row_as_written(row):
+    if not isinstance(row, dict):
+        return False
+    if not isinstance(row.get("id"), str) or not isinstance(row.get("label"), str):
+        return False
+    folders = row.get("children") or []
+    return (
+        units.whole(row.get("bytes", 0))
+        and isinstance(folders, list)
+        and all(folder_as_written(c) for c in folders)
+    )
+
+
+def folder_as_written(folder):
+    return (
+        isinstance(folder, dict)
+        and isinstance(folder.get("path"), str)
+        and units.whole(folder.get("bytes"))
+    )
+
+
 def load_all(folder):
-    """Every kept ledger, oldest first; an unreadable one is skipped."""
+    """Every kept ledger, oldest first; one that cannot be read, or is not
+    as written, is skipped."""
     out = []
     try:
         files = sorted(os.listdir(folder))
@@ -73,11 +108,7 @@ def load_all(folder):
                 doc = json.load(f)
         except (OSError, ValueError):
             continue
-        if (
-            isinstance(doc, dict)
-            and doc.get("schema") == 1
-            and isinstance(doc.get("rows"), list)
-        ):
+        if as_written(doc):
             out.append(doc)
     return sorted(out, key=lambda d: d["measured_at"])
 

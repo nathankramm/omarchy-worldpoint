@@ -11,7 +11,13 @@ so a figure that failed still says what it says.
 """
 
 import json
+import os
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True
+
+import names as filenames
 
 
 def main():
@@ -21,7 +27,7 @@ def main():
     except ValueError:
         sys.stdout.write(text)
         return 0
-    print(json.dumps(doc, indent=1, ensure_ascii=False))
+    print(filenames.json_text(doc, indent=1))
     return 0
 
 

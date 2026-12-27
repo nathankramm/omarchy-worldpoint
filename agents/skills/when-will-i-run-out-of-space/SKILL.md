@@ -45,7 +45,11 @@ now. A `note` at the top says when there is no trend yet.
    the days lead to, and where that line is, from `lines`. Do not work out
    when the disk would be full.
 3. **A trend is the recent past carried forward.** Say so in a sentence,
-   and say what the big changes were if `rows` lists any.
+   and say what the big changes were if `rows` lists any. The Trend row's
+   `note` says whether the rate holds them: "with big changes" when they
+   keep coming and are counted, "without big changes" when one was left
+   out. Say which, in those words; a rate without them is too slow if
+   another comes.
 4. **Steady, or no trend yet, is the whole answer** when that is what
    `line` or `note` says. Do not forecast from free space alone.
 5. **If the user wants space back**, that is "Free up space".

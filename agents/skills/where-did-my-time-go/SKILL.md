@@ -17,11 +17,11 @@ description: >
 Worldpoint's time is Active, by its one rule (rule 8 of the shared rules):
 
 > Each minute your laptop is awake goes to exactly one thing. If you used
-> the keyboard, mouse or touchpad in the last 5 minutes, it goes to the app
-> on screen. If not, to what was playing audio or video. Those two are
-> Active. If nothing was playing, to an agent that was working, or else to
-> the program keeping the laptop busy: the laptop on its own, kept in the
-> Ledger. Otherwise it is Idle.
+> the keyboard, mouse or touchpad, pauses under 5 minutes included, it goes
+> to the app on screen. If not, to what was playing audio or video. Those
+> two are Active. If nothing was playing, to an agent that was working, or
+> else to the program keeping the laptop busy: the laptop on its own, kept
+> in the Ledger. Otherwise it is Idle.
 
 It computes every figure; you explain them.
 
@@ -62,7 +62,8 @@ kind prints the period before that date's:
 
 A day and a week take a date (`YYYY-MM-DD`; the week is the Monday to Sunday
 week holding it), a month `YYYY-MM`, a year `YYYY`. These commands only
-print; they are the only ones this task runs.
+print. They are the only ones this task runs, and only for a period the
+files do not hold (rule 3 of the shared rules).
 
 A figures file whose `state` is `nothing` has no figures in it: its
 `message` ("No screen time recorded yet") is the whole answer for that

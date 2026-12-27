@@ -57,6 +57,12 @@ rules, each pinned by tests/test_apps_store.py and the oracle:
               folders, its actions. What cannot be matched exactly reads
               "unknown" with one plain sentence why; an action shows only
               where it can be carried out. Every string is made here.
+  J8 detail   the join says which detail the Space report had when it was
+              made ("full" or "totals", D127). While the report for an AI
+              is totals only, a join made with names is held back from
+              `report` and `show` as not worked out (`handed`, M199): the
+              tick that stored the setting started `compute` again. A join
+              made under totals only lists no folder and says so.
 
 It never removes, moves or changes anything but its own state file.
 """
@@ -74,6 +80,7 @@ sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 
 import names
+import standins
 import units
 import unused_store
 
@@ -86,6 +93,10 @@ NOT_MEASURED = "not measured"
 NO_APP = "no app declares this name"
 TWO_APPS = "more than one app declares this name"
 NOT_YET = "Apps: not worked out yet."
+# the Space report's two details (D127), as its `detail` says them
+FULL, TOTALS = "full", "totals"
+TOTALS_NOTE = "The cache folders are not listed: the report is totals only."
+HELD_BACK = "worked out before the report was set to totals only"
 HEADING = "## Apps: use and space together"
 PLUGIN = os.path.dirname(HERE)
 APPS_JSON = f"{PLUGIN}/bin/worldpoint apps-json"
@@ -104,7 +115,8 @@ def store_path():
 
 
 def space_engine():
-    return os.environ.get("WORLDPOINT_SPACE_ENGINE") or os.path.join(
+    # (a test's own, under the test suite only: M230)
+    return standins.named("WORLDPOINT_SPACE_ENGINE") or os.path.join(
         HERE, "disk_space.py"
     )
 
@@ -151,6 +163,8 @@ def space_rows():
     groups = scan.get("candidates") or {}
     rows = {c["id"]: c for g in groups.values() for c in g if c.get("id") in ROWS}
     rows["measured_at"] = scan.get("measured_at")
+    # whether that report named the folders at all (D127): the join says so
+    rows["detail"] = TOTALS if doc.get("detail") == TOTALS else FULL
     return rows, ""
 
 
@@ -595,14 +609,24 @@ def page(pid, title, time, app, folders, sizes, offered, settings=None):
             "actions": actions(pid, app, folders, offered)}  # fmt: skip
 
 
+def rows_named(labels, name):
+    """The Time rows that carry a name. More than one (two programs whose
+    launchers say the same) and the name is no one's page: a click on it
+    could not say which row was meant (M214)."""
+    return [r for r in labels if isinstance(r, dict) and r.get("name") == name]
+
+
 def pages_of(apps, labels, folders, sizes, offered, settings=None):
     """({page id: page}, {"names": {a Time row's name: page id}, "unused":
     {an Unused apps key: page id}}). A name's page is its own keys' time with
-    the app those keys certainly are; an app Unused apps can offer has a page
-    of its own, since it has no time row to come from."""
+    the app those keys certainly are, where one row carries the name; an app
+    Unused apps can offer has a page of its own, since it has no time row to
+    come from."""
     by_id = {a["id"]: a for a in apps}
     pages, by_name, by_unused = {}, {}, {}
     for row in labels:
+        if len(rows_named(labels, row["name"])) != 1:
+            continue
         pid = page_id("name", row["name"])
         pages[pid] = page(pid, row["name"], row, by_id.get(row["app"]), folders, sizes,
                           offered, settings)  # fmt: skip
@@ -648,10 +672,11 @@ def app_of(pid):
     app_id = next((a["id"] for a in doc.get("apps", [])
                    if pid in (page_id("app", a["id"]),)), None)  # fmt: skip
     if app_id is None:
-        row = next(
-            (r for r in doc.get("labels", []) if page_id("name", r["name"]) == pid), {}
-        )
-        app_id = row.get("app")
+        # a name's page is one row's: a store from before M214 may still
+        # hold one that two rows shared
+        name = pid.partition(":")[2] if pid.startswith("name:") else None
+        rows = rows_named(doc.get("labels") or [], name)
+        app_id = rows[0].get("app") if len(rows) == 1 else None
     if not app_id or not any(f["app"] == app_id for f in doc.get("folders", [])):
         return None
     return app_id
@@ -668,7 +693,11 @@ def cell(text):
     return text.replace("|", "\\|")
 
 
-def report_lines(folders):
+def report_lines(folders, detail=FULL):
+    if detail == TOTALS:
+        # the disk part named no folder: neither does this one, and it
+        # points at no command that would (M199)
+        return [HEADING, "", TOTALS_NOTE]
     lines = [HEADING, "", INTRO, ""]
     if not folders:
         return [*lines, "No cache folder is offered by the disk part right now."]
@@ -792,6 +821,7 @@ def build(apps_doc, rows, today, scans=None):
     base = baseline(scans or {}, measured_at, week_began(today))
     grew = grown(folders, base) if base is not None else None
     labels = apps_doc.get("labels") or []
+    detail = TOTALS if rows.get("detail") == TOTALS else FULL
     config = os.path.join(os.path.expanduser("~"), ".config")
     pages, links = pages_of(apps, labels, folders, sizes, offered_keys(),
                             settings_folders(apps, config))  # fmt: skip
@@ -809,8 +839,11 @@ def build(apps_doc, rows, today, scans=None):
         "pages": pages,
         "links": links,
         "caches": caches_card(folders, os.path.expanduser("~"), pages, grew),
-        "report_lines": report_lines(folders)
-        + growth_lines(grew or [], grew is not None),
+        # the report's detail it was joined under (D127): a reader holds a
+        # join with names back while the report is totals only (M199)
+        "detail": detail,
+        "report_lines": report_lines(folders, detail)
+        + (growth_lines(grew or [], grew is not None) if detail == FULL else []),
     }
 
 
@@ -847,12 +880,35 @@ def stored():
     return doc if isinstance(doc, dict) else None
 
 
+def detail_now():
+    """TOTALS while the report for an AI names no folder (D127), else FULL:
+    by the setting the last tick stored, read as the Space report reads it."""
+    import disk_space
+
+    return TOTALS if disk_space.stored_settings()["totals_only"] else FULL
+
+
+def handed(doc, detail):
+    """The stored join as it may be printed now (M199). One worked out with
+    names is held back whole while the report is totals only, as not worked
+    out: the tick that stored the setting started the join again, and until
+    that has run no print of it names a folder the report would not. Every
+    other document is as stored."""
+    if not isinstance(doc, dict) or detail != TOTALS:
+        return doc
+    if doc.get("state") != "ok" or doc.get("detail") == TOTALS:
+        return doc
+    return unavailable(HELD_BACK, datetime.datetime.now().astimezone().date())
+
+
 def main(argv):
     verb = argv[1] if len(argv) > 1 else ""
     if verb == "compute":
+        if standins.refuses("work out which app each folder belongs to"):
+            return 3
         return 0 if compute() else 4
     if verb == "report":
-        doc = stored()
+        doc = handed(stored(), detail_now())
         lines = (doc or {}).get("report_lines") or [
             HEADING,
             "",
@@ -861,9 +917,11 @@ def main(argv):
         print("\n".join(lines))
         return 0
     if verb == "show":
-        doc = stored()
-        print(json.dumps(doc if doc else {"schema": SCHEMA, "state": "unavailable",
-                                         "note": NOT_YET}, ensure_ascii=False))  # fmt: skip
+        doc = handed(stored(), detail_now())
+        doc = doc or {"schema": SCHEMA, "state": "unavailable", "note": NOT_YET}
+        # a Time row's name is kept as it is, to be looked up: printed, what
+        # nobody can see in it is an escape (M190)
+        print(names.json_text(doc))
         return 0
     if verb == "app-of" and len(argv) == 3:
         app_id = app_of(argv[2])

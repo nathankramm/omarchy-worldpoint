@@ -57,10 +57,11 @@ is the one question to ask, in Worldpoint's words, and `steps` holds what
 will run: each step's `text`, its `command` (the exact line to run), its
 `size_text` where Worldpoint measured it, and its `undo`. A step whose
 `by_user` is true asks for the password: the user runs it, not you.
-`notes` is what to tell the user. `receipt` has two more commands of
-Worldpoint's own, `before_command` and `after_command`: they note free
-space on either side of the change and record it, so you never read free
-space or work out what was freed.
+`notes` is what to tell the user. `receipt` has three more commands of
+Worldpoint's own. `before_command` and `after_command` note free space on
+either side of the change and record it, so you never read free space or
+work out what was freed; `none_command` ends the receipt when no step ran.
+The steps are numbered from 1, in the plan's order.
 
 **Any other `state` means there is nothing to run.** Say what `notes`
 says and stop. Ask nothing: there is nothing to say yes to.
@@ -82,14 +83,21 @@ says and stop. Ask nothing: there is nothing to say yes to.
    question of this task. Put nothing in its place and add no question of
    your own, before or after. Nothing is changed before the yes.
 5. **After the yes, only the plan's commands**, each `command` exactly as
-   written, in order: `before_command`, the steps, `after_command`. A step
-   whose `by_user` is true is the user's to run: give them the line and
-   wait until they say it is done. If one fails, stop and say so.
-6. **If you cannot stop and ask** before running a command, run none: show
+   written, in order: `before_command`, the steps, then `after_command`
+   followed by the numbers of the steps that ran, each once
+   (`… --json 1 2`). A step whose `by_user` is true is the user's to run:
+   give them the line and wait until they say it is done; then it ran, and
+   its number is named too. If one fails, stop and say so.
+6. **A step that did not run is not named.** The user may still say no
+   when your tool asks them again before a command: that step did not run,
+   so leave its number out. If no step ran, run `none_command` in place of
+   `after_command` and say that nothing was changed. `after_command` with
+   no number is refused: Worldpoint records nothing that did not happen.
+7. **If you cannot stop and ask** before running a command, run none: show
    the plan's commands and let the user run them.
-7. **Its settings stay.** Worldpoint does not know an app's settings
+8. **Its settings stay.** Worldpoint does not know an app's settings
    folders and you do not go looking for them. Say what `notes` says.
-8. **Say what `after_command` printed:** its `text`, as it is. Never read
+9. **Say what `after_command` printed:** its `text`, as it is. Never read
    free space yourself.
 
 ## Answer

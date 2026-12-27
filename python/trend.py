@@ -18,7 +18,9 @@ def whole_days(days):
     return int(days) if days is not None else None
 
 
-LEARNING_DAYS = forecast.SLOW_MIN_SPAN // forecast.DAY
+# while learning with the days there and the samples not: no count of days
+# would come true, so the card says what is missing (M265)
+NEEDS_HOURS = "needs more hours awake"
 
 
 def fit_days(lane):
@@ -42,9 +44,10 @@ def days_phrase(lane, prefix=""):
 
 def ready_text(lane):
     """The learning lane, counted down (D65): "ready in 4 days"; the Glance
-    puts "trend" before it, the Trend row's label does (D133)."""
-    left = max(LEARNING_DAYS - lane["span_days"], 1)
-    return f"ready {units.in_days_text(left)}"
+    puts "trend" before it, the Trend row's label does (D133). Where days
+    are not what it waits for, it says what it does wait for (M265)."""
+    left = forecast.learning_days(lane["span_days"], lane["samples"])
+    return NEEDS_HOURS if left is None else f"ready {units.in_days_text(left)}"
 
 
 # The lane's states in which free space is falling: toward Critical, or
@@ -84,6 +87,18 @@ def glance_line(lane):
     return {"text": text, "style": style}
 
 
+# beside the rate (M194): it holds the big changes that keep coming, or it
+# leaves out a fall the rows under it list. Each reads on from the value
+WITH_STEPS = "with big changes"
+WITHOUT_STEPS = "without big changes"
+
+
+def steps_note(lane):
+    if lane.get("step_per_day"):
+        return WITH_STEPS
+    return WITHOUT_STEPS if lane.get("falls_left_out") else ""
+
+
 def trend_value(lane):
     state = lane["state"]
     if state == "no-data":
@@ -91,11 +106,12 @@ def trend_value(lane):
     if state == "learning":
         # beside its label the count drops "trend" (D133)
         return ready_text(lane), ""
-    # the value alone: a note read on as "1.1 GiB a day past 13 days" (D68)
+    # the value alone: a note read on as "1.1 GiB a day past 13 days" (D68).
+    # The one note says what the rate holds of the big changes (M194)
     if state == "steady":
-        return "steady", ""
+        return "steady", steps_note(lane)
     arrow = ARROW_UP if state == "freeing" else ARROW_DOWN
-    return f"{arrow} {rate_text(lane)}", ""
+    return f"{arrow} {rate_text(lane)}", steps_note(lane)
 
 
 def critical_value(lane):
@@ -109,13 +125,27 @@ def critical_value(lane):
 
 
 NO_CHANGE = "no change"
+LAST_HOUR = "Last hour"
+# a run this long is the hour: a tick lands a little off its mark (D18)
+WHOLE_HOUR = forecast.FAST_WINDOW - forecast.FAST_SLACK
+
+
+def last_hour_label(rate):
+    """The row's label names the stretch its value is over (M266): "Last
+    hour", or "Last 30 min" while the unbroken run of samples is shorter,
+    as after a wake."""
+    if rate["state"] != "ok" or rate["span"] >= WHOLE_HOUR:
+        return LAST_HOUR
+    return f"Last {(rate['span'] + 30) // 60} min"
 
 
 def last_hour_value(rate):
     if rate["state"] != "ok":
         return DASH, ""
     note = "fast" if forecast.fast_hit(rate) else ""
-    change = units.signed_gib(round(rate["hour_delta"]))
+    # what free space changed by between the run's two ends, never its rate
+    # over an hour: 20 GiB in half an hour read "−40.0 GiB" (M266)
+    change = units.signed_gib(rate["delta"])
     # a change that rounds to nothing is said in words: "0.0 GiB free" read
     # as a full disk (M69)
     if change == units.signed_gib(0):
@@ -153,7 +183,7 @@ def rows(lane, rate, now, ledgers=()):
     for label, pair in (
         ("Trend", trend_value(lane)),
         ("Critical", critical_value(lane)),
-        ("Last hour", last_hour_value(rate)),
+        (last_hour_label(rate), last_hour_value(rate)),
         ("Big changes", jumps_value(lane, now)),
     ):
         if pair is None:

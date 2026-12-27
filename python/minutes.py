@@ -15,7 +15,8 @@ Each minute the laptop is awake goes to exactly one thing, first match wins:
     idle          none of the above
 
 and three that are not a choice: paused (Pause is on: nothing else is kept),
-not_recorded (awake, but nothing observed it) and asleep (suspended or off).
+not_recorded (awake, but nothing observed it) and asleep (suspended or off,
+or skipped by a clock set ahead: no laptop was awake in it, M201).
 A minute's credit is its 60 seconds, given to one or more app keys; only the
 first four labels have one (CREDITED). RULE_TEXT is the README's paragraph,
 word for word.
@@ -43,13 +44,14 @@ BUSY_CPU_S = 20.0
 BUSY_BYTES = 400 * 1024 * 1024
 MINUTE = 60
 RULE = 1
+# (at most task_cut.MAX_CHARS, 400: a longer one reaches an AI cut short)
 RULE_TEXT = (
-    "Each minute your laptop is awake goes to exactly one thing. If you used "
-    "the keyboard, mouse or touchpad in the last 5 minutes, it goes to the app "
-    "on screen. If not, to what was playing audio or video. Those two are "
-    "Active. If nothing was playing, to an agent that was working, or else to "
-    "the program keeping the laptop busy: the laptop on its own, kept in the "
-    "Ledger. Otherwise it is Idle."
+    "Each minute your laptop is awake goes to exactly one thing. If you used the "
+    "keyboard, mouse or touchpad, pauses under 5 minutes included, it goes to the "
+    "app on screen. If not, to what was playing audio or video. Those two are "
+    "Active. If nothing was playing, to an agent that was working, or else to the "
+    "program keeping the laptop busy: the laptop on its own, kept in the Ledger. "
+    "Otherwise it is Idle."
 )
 ACTIVE = ("by_you", "playing")  # the card's time: you (M164)
 ON_ITS_OWN = ("agent", "busy")  # the Ledger's, never the card's
@@ -292,16 +294,22 @@ def summary(runs):
     Awake, each app's Active credit, and each app's full time with what it
     did ("ran"): [ms, how, tags], tags {tag: ms} with each tag's own minutes
     (TAGS; "used" is the app's Active credit, the card's number). An agent's
-    or a busy program's credit is no app's card time (M164): its minutes are
-    its "worked" and "busy" tags."""
+    or a busy program's credit is no app's card time (M164). Its "worked"
+    and "busy" tags are every minute it worked or was busy, beside the user
+    too; the minutes the rule gave it, the laptop on its own, are the
+    fourth thing back: {app: {"agent" | "busy": ms}} (M195)."""
     totals = {label: 0 for label in LABELS}
-    apps, ran = {}, {}
+    apps, ran, given = {}, {}, {}
     for run in runs:
         ms = length(run) * 1000
         totals[run["label"]] = totals.get(run["label"], 0) + ms
         if run["label"] in ACTIVE:
             for k, s in run["credit"].items():
                 apps[k] = apps.get(k, 0) + s * 1000
+        if run["label"] in ON_ITS_OWN:
+            for k, s in run["credit"].items():
+                mine = given.setdefault(k, {})
+                mine[run["label"]] = mine.get(run["label"], 0) + s * 1000
         for k, (how, minutes, tags) in ran_in(run).items():
             entry = ran.setdefault(k, [0, set(), {}])
             entry[0] += minutes * MINUTE * 1000
@@ -321,6 +329,7 @@ def summary(runs):
         totals,
         apps,
         {k: [v[0], sorted(v[1], key=HOW.index), v[2]] for k, v in ran.items()},
+        given,
     )
 
 

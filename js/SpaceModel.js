@@ -128,6 +128,15 @@ function isAction(verb) {
   return ACTION_VERBS.indexOf(verb) >= 0
 }
 
+// A folder's link is a command read from a stored file (M218). The card
+// runs it only as Disktree's own on one absolute path: those two words and
+// no third, whatever the file holds.
+function opensDisktree(argv) {
+  if (!argv || argv.length !== 2) return false
+  if (argv[0] !== "disktree" || typeof argv[1] !== "string") return false
+  return argv[1].charAt(0) === "/"
+}
+
 // Whether that line is told as urgent: once stalled, or when the warning it
 // quotes is one the engine colours urgent (a read-only disk, Critical). Any
 // other warning's fact is plain text, as on the Space page: "Measuring…"
@@ -241,6 +250,7 @@ if (typeof module !== "undefined" && module.exports) {
     diskNote: diskNote,
     isAction: isAction,
     ACTION_VERBS: ACTION_VERBS,
+    opensDisktree: opensDisktree,
     diskNoteUrgent: diskNoteUrgent,
     diskShown: diskShown,
     entryPage: entryPage,

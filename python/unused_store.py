@@ -35,7 +35,9 @@ oracle; this file only narrows its candidates and adds sizes. It never
 removes anything: a candidate carries its command, and that is all.
 """
 
+import contextlib
 import datetime
+import fcntl
 import json
 import os
 import shutil
@@ -50,6 +52,8 @@ sys.path.insert(0, HERE)
 # Never write __pycache__ into the plugin folder (docs/space-decisions.md D39).
 sys.dont_write_bytecode = True
 
+import names as filenames
+import standins
 import units
 
 SCHEMA = 2
@@ -72,6 +76,9 @@ SIZES_NOTE = (
     "A package's size is the allocated bytes of its own files, each counted once; "
     "a web app is only its launcher."
 )
+# the report is all that Remove apps I don't use is handed: what its
+# receipt takes for an app must be in it
+KEY_NOTE = "An app's key is the word that names it to the receipt once it is removed."
 
 
 # ---- where things are -------------------------------------------------------------
@@ -93,7 +100,8 @@ def kept_path():
 
 
 def time_engine():
-    return os.environ.get("WORLDPOINT_STORE_TIME_ENGINE") or os.path.join(
+    # (a test's own, under the test suite only: M230)
+    return standins.named("WORLDPOINT_STORE_TIME_ENGINE") or os.path.join(
         HERE, "screen_time.py"
     )
 
@@ -347,6 +355,15 @@ def code(text):
     return f"{fence}{pad}{text}{pad}{fence}"
 
 
+def key_cell(key):
+    """A candidate's key, the one word the removal's receipt takes for it:
+    all its job is handed is this report. Left out where it holds what
+    nobody can see: a word copied from here must be the key itself."""
+    if filenames.unusual(key):
+        return ""
+    return code(key).replace("|", "\\|")
+
+
 def report_lines(offer, waiting, kept_rows):
     """The report's lines after the section's own: each candidate's size and
     the command that recomputes it (K3), who waits for tracked days (K1) and
@@ -354,15 +371,15 @@ def report_lines(offer, waiting, kept_rows):
     code spans."""
     lines = []
     if offer:
-        lines += ["", "### Sizes", "", SIZES_NOTE, "",
-                  "| App | Size | Bytes | Recompute with |", "|---|---|---|---|"]  # fmt: skip
+        lines += ["", "### Sizes", "", SIZES_NOTE, KEY_NOTE, "",
+                  "| App | Key | Size | Bytes | Recompute with |", "|---|---|---|---|---|"]  # fmt: skip
         for r in offer:
             names = ", ".join(code(n) for n in r["names"]).replace("|", "\\|")
             exact = "" if r["size_bytes"] is None else str(r["size_bytes"])
             again = (
                 code(r["size_command"]).replace("|", "\\|") if r["size_command"] else ""
             )
-            lines.append(f"| {names} | {r['size_text']} | {exact} | {again} |")
+            lines.append(f"| {names} | {key_cell(r['key'])} | {r['size_text']} | {exact} | {again} |")  # fmt: skip
     if waiting:
         lines += ["", f"Waiting for {MIN_TRACKED} tracked days, so not offered yet: "
                   + "; ".join(f"{', '.join(code(n) for n in w['names'])} ({w['tracked']} "
@@ -405,10 +422,11 @@ def today_local():
     return datetime.datetime.now().astimezone().date()
 
 
-def compute():
-    """Work it out and store it; True when unused.json changed."""
-    today = today_local()
-    section, why = section_of_engine()
+def stored_from(section, why, today):
+    """The store, written from the engine's section and the kept list as it
+    is now; True when unused.json changed. The caller has the turn: the
+    list read here is the one the result is written from, with no Keep in
+    between."""
     if section is None:
         doc = unavailable(f"Unused apps: left out ({why}).", today)
     else:
@@ -418,19 +436,60 @@ def compute():
     )
 
 
+def store_now():
+    """Work it out and store it, for a Keep, which has the turn."""
+    section, why = section_of_engine()
+    return stored_from(section, why, today_local())
+
+
+def compute():
+    """The background's work. The engine is asked first: that takes its
+    time and needs no turn, so a Keep never waits for it. The kept list is
+    read only once this has the turn (M215), and the result is written
+    before the turn is given up. Outside one it read the list, went on
+    working, and wrote after a Keep had written its own: the kept app was
+    offered again until the next compute, up to 6 hours."""
+    today = today_local()
+    section, why = section_of_engine()
+    with one_at_a_time():
+        return stored_from(section, why, today)
+
+
+@contextlib.contextmanager
+def one_at_a_time():
+    """One change of the kept list at a time (M215): a Keep reads the list,
+    adds to its copy and writes it back, so of two started together one was
+    lost and that app came back. The next one waits, reads only once it has
+    the turn, and works the result out before it gives the turn up. The
+    turn is a lock on the state folder itself: it needs no file of its own,
+    and a lock on kept.json would be on the file a write has just replaced."""
+    private_dir(state_dir())
+    turn = os.open(state_dir(), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        fcntl.flock(turn, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(turn)
+
+
 def keep(key):
     """Add `key` to the kept list, then compute again. Refuses a key that is
     not a candidate's form, and a kept.json it cannot read."""
     if not key.startswith(("package:", "webapp:")) or "\n" in key:
         print(f"unused_store: not a candidate key: {key!r}", file=sys.stderr)
         return 2
-    kept = read_kept()
-    if kept is None:
-        print("unused_store: kept.json cannot be read; nothing kept", file=sys.stderr)
-        return 1
-    if key not in kept:
-        write_private(kept_path(), json.dumps({"keys": [*kept, key]}, indent=1) + "\n")
-    compute()
+    with one_at_a_time():
+        kept = read_kept()
+        if kept is None:
+            print(
+                "unused_store: kept.json cannot be read; nothing kept", file=sys.stderr
+            )
+            return 1
+        if key not in kept:
+            write_private(
+                kept_path(), json.dumps({"keys": [*kept, key]}, indent=1) + "\n"
+            )
+        store_now()
     return 0
 
 
@@ -438,22 +497,25 @@ def unkeep(key):
     """Take `key` off the kept list, then compute again: the undo of Keep
     (M80). The app may then be offered again. A key that is not kept changes
     nothing; a kept.json that cannot be read is never written over."""
-    kept = read_kept()
-    if kept is None:
-        print(
-            "unused_store: kept.json cannot be read; nothing changed", file=sys.stderr
-        )
-        return 1
-    if key in kept:
-        write_private(
-            kept_path(),
-            json.dumps({"keys": [k for k in kept if k != key]}, indent=1) + "\n",
-        )
-        compute()
+    with one_at_a_time():
+        kept = read_kept()
+        if kept is None:
+            print(
+                "unused_store: kept.json cannot be read; nothing changed",
+                file=sys.stderr,
+            )
+            return 1
+        if key in kept:
+            rest = [k for k in kept if k != key]
+            write_private(kept_path(), json.dumps({"keys": rest}, indent=1) + "\n")
+            store_now()
     return 0
 
 
 def main(argv):
+    # `show` only reads; every other verb writes the store or the kept apps
+    if argv[:1] != ["show"] and standins.refuses("work out the unused apps"):
+        return 3
     if argv[:1] == ["compute"] and len(argv) == 1:
         compute()
         return 0

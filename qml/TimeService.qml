@@ -149,9 +149,12 @@ Item {
             "ignore": [],
             "warned": false
         })
-    // FileView only watches a file it has loaded once, so a names.json created
-    // after startup would go unseen until a shell restart (measured on
-    // Quickshell 0.3.1). Poll while it is missing; the watch takes over after.
+    // A names.json made after the start is seen by the watch (measured on
+    // Quickshell 0.3.2: a file that appears in a folder that was there at
+    // the view's last look). On a first start the folder is not there yet:
+    // the view looks once more when it has been made (ensureDirProc). 0.3.1
+    // watched only a file it had loaded once, so while the file is missing
+    // it is still looked for, once a minute (M272; it was every 5 s).
     property bool namesMissing: false
     function onNamesEvent(kind, text) {
         var wasMissing = root.namesMissing;
@@ -182,7 +185,7 @@ Item {
 
     Timer {
         id: namesRetryTimer
-        interval: 5000
+        interval: 60000
         repeat: true
         running: root.namesMissing
         onTriggered: namesFile.reload()
@@ -199,14 +202,25 @@ Item {
     property string engineError: ""
     property double lastRunMs: 0
     property int engineRuns: 0
+    // M253: runs in a row that printed no card. The card on show is then
+    // the last good one, as many minutes old as there were runs.
+    property int engineFailures: 0
     function applyEngineOutput(raw) {
         var result = Model.acceptCard(root.card, raw);
         root.card = result.card;
         root.engineOk = result.ok;
         root.engineError = result.error;
+        root.engineFailures = result.ok ? 0 : root.engineFailures + 1;
         root.engineRuns++;
         root.lastRunMs = Date.now();
     }
+
+    // M253: what the card must say of the tracker itself ("" while all is
+    // well): it has stopped updating, or the history is not being saved.
+    // The rule and the line are Model.js's; BarWidget paints the line
+    // where the Time card's notices stand.
+    readonly property string trouble: Model.timeTrouble(root.card !== null, root.engineFailures, root.ledgerState !== null, root.ledgerFailures, root.savesFailed)
+    readonly property string troubleNotice: Model.troubleLine(root.trouble)
 
     // What the status IPC reports (5.4): states, ages and counts, no times
     // per app. names.ignore_list is this service's names.json reader (the
@@ -236,8 +250,9 @@ Item {
 
     // `timeout` bounds a hung run; the next tick starts a fresh one. Today's
     // records as the ledger holds them this minute go in on stdin (M154):
-    // history.json gets them only when a run closes, so an idle minute writes
-    // nothing.
+    // history.json gets them only when the tick asks for a save (a run
+    // closed or checkpointed, an app's time changed), so an idle minute
+    // writes nothing (M202).
     Process {
         id: engineProc
         property string live: ""
@@ -284,6 +299,10 @@ Item {
     readonly property string ledgerPath: root.localPath("../python/minute_ledger.py")
     property var ledgerState: null
     property var ledgerRecords: ({})
+    // M202: the records as history.json takes them, the live ones as of the
+    // last answer that asked for a save. ledgerRecords are the card's alone:
+    // merged into the days they would rewrite the file every awake minute.
+    property var savedRecords: ({})
     property string ledgerNotice: ""
     property var frontSeen: null
     property var idleEdges: []
@@ -303,7 +322,14 @@ Item {
         enabled: root.ready
         timeout: 300
         respectInhibitors: false
-        onIsIdleChanged: root.idleEdges = root.idleEdges.concat([[Date.now(), inputMonitor.isIdle]])
+        onIsIdleChanged: {
+            root.idleEdges = root.idleEdges.concat([[Date.now(), inputMonitor.isIdle]]);
+            // M271: the program in a terminal may have changed while nobody
+            // was there. Ask as the input returns, not at the timer's next
+            // turn: the first minute back goes to the one that runs now.
+            if (!inputMonitor.isIdle && root.terminalInFront() && !root.resolveInFlight)
+                root.beginResolve();
+        }
     }
 
     function playersNow() {
@@ -329,21 +355,6 @@ Item {
         return out;
     }
 
-    // M165: every window as its id and title, for a Steam game's: only the
-    // tick can name one, from its manifest or its title
-    function windowsNow() {
-        var out = [];
-        var list = Model.modelValues(ToplevelManager.toplevels);
-        for (let i = 0; i < list.length; i++) {
-            if (list[i] && list[i].appId)
-                out.push({
-                    "appId": list[i].appId,
-                    "title": list[i].title || ""
-                });
-        }
-        return out;
-    }
-
     function ledgerInput(stopped) {
         var now = Date.now();
         var front = Model.frontNow(root.today, root.activeApp, root.activeStart, now);
@@ -358,7 +369,7 @@ Item {
             "playing": root.playedSeen,
             "locked": root.sessionLocked || root.screensaverActive,
             "open": Model.openKeys(root.windowIds(), root.ignoredApps, root.openSeen),
-            "steam": Model.steamWindows(root.windowsNow(), root.ignoredApps, root.steamSeen),
+            "steam": Model.steamWindows(root.windowIds(), root.ignoredApps, root.steamSeen),
             "ignored": root.ignoredApps
         };
         root.frontSeen = front;
@@ -393,8 +404,12 @@ Item {
         let older = days !== root.days;
         root.days = days;
         root.ledgerRecords = Model.keepRecords(root.ledgerRecords, out.records, root.todayKey);
-        if (out.persist || older)
-            root.persist();
+        let asked = out.persist || older;
+        root.savedRecords = Model.recordsToSave(root.savedRecords, root.ledgerRecords, asked);
+        // M272: every answer compares, once a minute, and no heartbeat
+        // does (persistOwnDay). The file is still written only when what
+        // it is handed differs: the saved records, never the live (M202).
+        root.persist();
         root.runEngine();
     }
 
@@ -451,11 +466,24 @@ Item {
         blockWrites: true
     }
 
+    // M246: Pause is the engine's file. It is read here, and only as the
+    // shell stops: no tick can be asked any more, and a Pause switched on
+    // since the last one is in nobody's answer.
+    FileView {
+        id: pauseFile
+        path: root.dataDir + "/pause.json"
+        preload: false
+        printErrors: false
+        blockLoading: true
+    }
+
     function handOver() {
         if (root.ledgerState === null || !root.ledgerOwner || root.lettingGo || root.historyReadOnly)
             return;
         // a tick still out never answered: its own input is what is left
-        handoverFile.setText(ledgerProc.running && root.ledgerSent !== "" ? root.ledgerSent : root.ledgerInput(true));
+        var left = ledgerProc.running && root.ledgerSent !== "" ? root.ledgerSent : root.ledgerInput(true);
+        pauseFile.reload();
+        handoverFile.setText(Model.handOver(left, pauseFile.text()));
     }
 
     Component.onDestruction: root.handOver()
@@ -496,7 +524,7 @@ Item {
             return;
         if (app && !root.shouldTrack(app))
             return;
-        // a terminal, or a Steam game (steam_app_<id>: the title from its local
+        // a terminal, or a Steam game (steam_app_<id>: the name from its local
         // manifest): its bucket opens when the resolver answers
         if (app && (root.isTerminal(app) || app.toLowerCase().indexOf("steam_app_") === 0)) {
             root.beginResolve();
@@ -567,7 +595,8 @@ Item {
             return;
         // M154: history = ledger. The ledger's records stand in for the
         // tracker's days; the tracker's own today only until the ledger runs.
-        var merged = Model.withLedger(root.days, root.today, root.todayKey, root.ledgerRecords, root.ledgerState !== null);
+        // M202: the records the tick asked to save, never the live ones.
+        var merged = Model.withLedger(root.days, root.today, root.todayKey, root.savedRecords, root.ledgerState !== null);
         // TD20: days past keepDays go to archive/<year>.json with their apps, and
         // leave history.json only once the archive confirms them (onArchived).
         // A save starts the archiver only when days have rolled out.
@@ -582,6 +611,17 @@ Item {
         if (historyAdapter.schema !== Model.HISTORY_SCHEMA)
             historyAdapter.schema = Model.HISTORY_SCHEMA;
         historyAdapter.days = merged;
+    }
+
+    // M272: the clock's save. The tracker's own day is what reaches the
+    // file only until the ledger answers; from then on persist() hands over
+    // the ledger's saved records, which change at a tick's answer and
+    // nowhere else, and that answer saves. So the heartbeat has nothing
+    // left to compare: it turned every kept day to text twelve times a
+    // minute, on the shell's own thread, to find it unchanged.
+    function persistOwnDay() {
+        if (root.ledgerState === null)
+            root.persist();
     }
 
     function startArchive(out) {
@@ -612,6 +652,10 @@ Item {
 
     // Failure streak; any scheduled save resets it.
     property int saveFailCount: 0
+    // M253: saves in a row that failed, whatever was scheduled between
+    // them (saveFailCount starts again at every change, so it never says
+    // for how long nothing was saved). Only a save that worked ends it.
+    property int savesFailed: 0
 
     // #3: set when history.json can't be written without losing data (a newer
     // schema, or top-level keys this version can't keep). The file is never
@@ -629,6 +673,14 @@ Item {
     }
 
     function onHistoryLoaded() {
+        // M203: Quickshell says `loaded` for text its JsonAdapter then only
+        // warns at (no JSON, a file cut short, a byte that is no UTF-8, no
+        // object). The adapter holds nothing of it and the first save would
+        // replace the file: that is a failed load, and the file is set aside.
+        if (Model.historyNotTaken(historyFile.text(), [historyAdapter.days, historyAdapter.months, historyAdapter.years, historyAdapter.ext])) {
+            root.onHistoryLoadFailed(true);
+            return;
+        }
         // #3: never write a file this version can't keep whole.
         var block = Model.historyWriteBlock(Model.parseHistoryText(historyFile.text()));
         if (block !== "" && !root.historyReadOnly) {
@@ -696,12 +748,14 @@ Item {
         }
     }
 
-    function onHistoryLoadFailed() {
+    // `notTaken` (M203): the file loaded and the adapter took nothing of it.
+    function onHistoryLoadFailed(notTaken) {
         // Corrupt files are preserved aside; tracking starts empty immediately.
         console.warn("worldpoint: history load failed, starting empty");
         if (!root.backupAttempted) {
             root.backupAttempted = true;
             root.backupPending = true;
+            backupProc.notTaken = notTaken === true;
             backupProc.running = true;
         }
         if (!root.ready) {
@@ -722,7 +776,23 @@ Item {
     // they are never written back over what the command left.
     property bool lettingGo: false
     property var letGoCommand: []
-    readonly property bool quiet: root.lettingGo && !ledgerProc.running && !archiveProc.running && !saveTimer.running && !saveRetryTimer.running && !backupProc.running && !freshProc.running && !ensureDirProc.running
+    // M216: a history write on its way, from the write until the file says
+    // saved or failed. Quickshell writes on a thread of its own: a timer
+    // that has fired says nothing of where its write is, and one that lands
+    // after the command would put the old history back.
+    property bool saveInFlight: false
+    // M216: the command's limit, in seconds. One that hangs would leave the
+    // tracker stopped, with no tick and no save, until the shell restarts.
+    readonly property int letGoLimit: 300
+    // M287: the wait's own limit, in seconds. A writer that never says it
+    // has ended (a history write the file never answers for, a file system
+    // that hangs) would leave the tracker stopped the same way. The longest
+    // wait that ends by itself is a minute: a writer's own limit, a failed
+    // save's last retry. Counted in the wait's own rounds, never by the
+    // wall clock, which may be set while it waits.
+    readonly property int letGoWaitLimit: 120
+    property int letGoRounds: 0
+    readonly property bool quiet: root.lettingGo && !ledgerProc.running && !archiveProc.running && !saveTimer.running && !saveRetryTimer.running && !backupProc.running && !freshProc.running && !ensureDirProc.running && !root.saveInFlight
     signal letGoDone(string text)
 
     function runLetGo(command) {
@@ -730,8 +800,19 @@ Item {
             return false;
         root.lettingGo = true;
         root.letGoCommand = command;
+        root.letGoRounds = 0;
         letGoWait.start();
         return true;
+    }
+
+    // The wait passed its limit and nothing was run: nothing on disk has
+    // changed, so the tracker goes on with what it holds. Never startAgain,
+    // which drops that for what a command left.
+    function letGoGivenUp() {
+        letGoWait.stop();
+        root.lettingGo = false;
+        root.persist();
+        root.letGoDone("");
     }
 
     function startAgain(text) {
@@ -746,6 +827,7 @@ Item {
         root.ledgerState = null;
         root.ledgerOwner = false;
         root.ledgerRecords = {};
+        root.savedRecords = {};
         root.frontSeen = null;
         root.idleEdges = [];
         root.openSeen = [];
@@ -753,6 +835,13 @@ Item {
         root.persistedDays = "";
         root.freshMove = null;
         root.backupAttempted = false;
+        // M216: read-only was said of the file that was there. The load
+        // that follows says it again of the one that is there now, or the
+        // tracker would record nothing until the shell restarts.
+        root.historyReadOnly = false;
+        root.historyNotice = "";
+        root.saveFailCount = 0;
+        root.savesFailed = 0;
         // the file is let go before the adapter is emptied: nothing is
         // written while the path is empty, and a reload sets every field
         root.historyGate = false;
@@ -771,11 +860,16 @@ Item {
         interval: 250
         repeat: true
         onTriggered: {
-            if (!root.quiet)
+            if (!root.quiet) {
+                root.letGoRounds++;
+                if (root.letGoRounds * letGoWait.interval >= root.letGoWaitLimit * 1000)
+                    root.letGoGivenUp();
                 return;
+            }
             letGoWait.stop();
-            // the one run that may change the tracker's files: told so here
-            letGoProc.command = ["env", "WORLDPOINT_TRACKER_QUIET=1"].concat(root.letGoCommand);
+            // the one run that may change the tracker's files: told so
+            // here, and stopped at its limit (M216)
+            letGoProc.command = ["timeout", "-k", "10", String(root.letGoLimit), "env", "WORLDPOINT_TRACKER_QUIET=1"].concat(root.letGoCommand);
             letGoProc.running = true;
         }
     }
@@ -826,7 +920,13 @@ Item {
         }
         onLoaded: root.onHistoryLoaded()
         onLoadFailed: root.onHistoryLoadFailed()
+        onSaved: {
+            root.saveInFlight = false;
+            root.savesFailed = 0;
+        }
         onSaveFailed: function (error) {
+            root.saveInFlight = false;
+            root.savesFailed++;
             // Retry with capped backoff; suspend after 6 straight failures.
             root.saveFailCount++;
             if (root.saveFailCount > 6) {
@@ -881,24 +981,31 @@ Item {
     // installs (0755/0644 under umask 022) are fixed too. A save keeps that
     // mode: FileView's atomic write copies the old file's permissions
     // (measured on Quickshell 0.3.2; tests/test_private_files.py).
+    // Never through a link (M231): a folder or a history that is a link is
+    // left as it is, mode and all, and nothing is written where one leads.
+    // A folder that is a link ends the start there: its archive folder and
+    // a history not yet in it are reached through it too.
+    // find stays without -L: it enters no linked folder and takes no link
+    // for a file.
     Process {
         id: ensureDirProc
-        command: ["bash", "-c", "d=\"$HOME/.config/omarchy/worldpoint\"; mkdir -p \"${d%/*}\"; (umask 077; mkdir -p \"$d\"); chmod 700 \"$d\"; [[ -d \"$d/archive\" ]] && chmod 700 \"$d/archive\"; f=\"$d/history.json\"; [[ -f \"$f\" ]] || (umask 077; printf '{}\\n' > \"$f\"); find \"$d\" -maxdepth 2 -type f \\( -path \"$d/history.json\" -o -path \"$d/archive/*.json\" -o -path \"$d/ledger/handover.json\" -o -name '*.corrupt-*' \\) -exec chmod 600 {} +; exit 0"]
-        onExited: freshProc.running = true
+        command: ["bash", "-c", "d=\"$HOME/.config/omarchy/worldpoint\"; mkdir -p \"${d%/*}\"; (umask 077; mkdir -p \"$d\"); [[ -L \"$d\" ]] && exit 0; chmod 700 \"$d\"; [[ -d \"$d/archive\" && ! -L \"$d/archive\" ]] && chmod 700 \"$d/archive\"; f=\"$d/history.json\"; [[ -f \"$f\" || -L \"$f\" ]] || (umask 077; printf '{}\\n' > \"$f\"); find \"$d\" -maxdepth 2 -type f \\( -path \"$d/history.json\" -o -path \"$d/archive/*.json\" -o -path \"$d/ledger/handover.json\" -o -name '*.corrupt-*' \\) -exec chmod 600 {} +; exit 0"]
+        onExited: {
+            // the folder is there now: this look is what lets the watch see
+            // a names.json made later (M272)
+            namesFile.reload();
+            freshProc.running = true;
+        }
     }
 
-    // Polls for missed focus events; real switches are event-driven.
-    Timer {
-        id: reconcileTimer
-        interval: 2000
-        repeat: true
-        running: root.ready
-        onTriggered: {
-            var tl = ToplevelManager.activeToplevel;
-            var app = tl && tl.appId ? tl.appId : "";
-            if (app !== root.rawApp)
-                root.switchActive();
-        }
+    // A switch nobody announced: an app id that arrives after its window
+    // took the front. Real switches come by event; this look rides on the
+    // heartbeat (M272: it had a 2-second timer of its own, the largest
+    // source of wake-ups).
+    function frontMoved() {
+        var tl = ToplevelManager.activeToplevel;
+        var app = tl && tl.appId ? tl.appId : "";
+        return app !== root.rawApp;
     }
 
     // Move aside non-empty files that fail to parse. The validity check
@@ -908,9 +1015,17 @@ Item {
     // set 0600, and an empty 0600 history.json takes its place: the next save
     // keeps the existing file's mode, where a new file would get the umask.
     property bool backupAttempted: false
+    // $1 `not-taken` (M203): Quickshell loaded the file and its adapter took
+    // nothing of it, so it is set aside whatever python makes of it (python
+    // reads a list, or NaN, as good JSON). The replacement is written only
+    // once the move has worked: a file that cannot be moved is not emptied.
+    // The copy takes a name no file has: one set aside earlier in the same
+    // second is the only copy of that history, and was written over.
+    readonly property string setAsideScript: "f=\"$HOME/.config/omarchy/worldpoint/history.json\"; if [[ -s \"$f\" ]]; then if [[ \"$1\" != not-taken ]] && [ -x /usr/bin/python3 ] && /usr/bin/python3 -c 'import json,sys; json.load(open(sys.argv[1]))' \"$f\" 2>/dev/null; then :; else t=$(date +%s); c=\"$f.corrupt-$t\"; n=1; while [[ -e \"$c\" || -L \"$c\" ]]; do n=$((n + 1)); c=\"$f.corrupt-$t-$n\"; done; mv -n \"$f\" \"$c\" && [[ ! -e \"$f\" ]] && chmod 600 \"$c\" && (umask 077; printf '{}\\n' > \"$f\"); fi; fi" // own-file: history.json itself, set aside beside itself
     Process {
         id: backupProc
-        command: ["bash", "-c", "f=\"$HOME/.config/omarchy/worldpoint/history.json\"; if [[ -s \"$f\" ]]; then if [ -x /usr/bin/python3 ] && /usr/bin/python3 -c 'import json,sys; json.load(open(sys.argv[1]))' \"$f\" 2>/dev/null; then :; else c=\"$f.corrupt-$(date +%s)\"; mv -f \"$f\" \"$c\" && chmod 600 \"$c\"; (umask 077; printf '{}\\n' > \"$f\"); fi; fi"]
+        property bool notTaken: false
+        command: ["bash", "-c", root.setAsideScript, "history", backupProc.notTaken ? "not-taken" : "failed"]
         onExited: {
             // Unblock writes; queued state persists on the next tick.
             root.backupPending = false;
@@ -919,11 +1034,17 @@ Item {
     }
 
     // Foreground can change without compositor notice; re-resolve live.
+    // M271: only while somebody is there. With no input for five minutes,
+    // under the lock or under the screensaver no minute is "by you", so
+    // no answer would be shown; under the lock each was thrown away.
+    function terminalInFront() {
+        return root.ready && root.isTerminal(root.rawApp) && !root.sessionLocked && !root.screensaverActive;
+    }
     Timer {
         id: terminalRefreshTimer
         interval: 5000
         repeat: true
-        running: root.ready && root.isTerminal(root.rawApp) && !root.resolveInFlight
+        running: root.terminalInFront() && !inputMonitor.isIdle && !root.resolveInFlight
         onTriggered: root.beginResolve()
     }
 
@@ -1094,56 +1215,72 @@ Item {
         }
     }
 
+    // M270: the shell's bar knows of its own lock by event, and says so
+    // only to a bar widget (a Service is handed no lock). The widget hands
+    // each change here, so the shell's lock and its end are known at once.
+    // The watcher below still says what it reads every round: another
+    // locker's, and the last word if a widget ever stops handing.
+    function takeBarLock(locked) {
+        root.barWordAt = Date.now();
+        root.setSessionLocked(locked === true);
+    }
+    // M289: when the bar last said its word. A round of the watcher that
+    // began before it read the lock before it, and is the older word even
+    // when it arrives later (Model.watcherWord): it stood for a minute.
+    property double barWordAt: 0
+
     // Fallback when sandboxed lookups can't reach lock/idle services: one
-    // persistent watcher checking lock every 10s, printing only on change.
-    // Stops automatically if event-driven lookups ever succeed. The shell's own
+    // persistent watcher that says what it reads every round. Stops
+    // automatically if event-driven lookups ever succeed. The shell's own
     // lock (isLocked) is the primary signal; when it says unlocked, Omarchy's
     // omarchy-hyprland-session-locked (exit 0 = locked) catches any other
-    // ext-session-lock (hyprlock, swaylock).
+    // ext-session-lock (hyprlock, swaylock). It asks once a minute while
+    // it reads unlocked and every 10 s while it reads locked (M270): only
+    // a late unlock costs counted time, the minute its bucket opens late in.
+    // Each round says when it began (M289), by the shell's own clock
+    // variable: no program is started for it.
+    readonly property bool watcherWanted: root.ready && !root.lockService
+    onWatcherWantedChanged: sessionStateWatcher.running = root.watcherWanted
     Process {
         id: sessionStateWatcher
-        command: ["bash", "-c", "ppid=$PPID; prev=''; while :; do " + "kill -0 $ppid 2>/dev/null || exit 0; " + "cur=$(omarchy-shell lock isLocked 2>/dev/null); " + "if [ \"$cur\" = false ] && omarchy-hyprland-session-locked 2>/dev/null; then cur=true; fi; " + "if [ -n \"$cur\" ] && [ \"$cur\" != \"$prev\" ]; then printf '%s\\n' \"$cur\"; prev=\"$cur\"; fi; " + "sleep 10; done"]
+        command: ["bash", "-c", "ppid=$PPID; last=''; while :; do " + "kill -0 $ppid 2>/dev/null || exit 0; " + "began=${EPOCHREALTIME/[.,]/}; cur=$(omarchy-shell lock isLocked 2>/dev/null); " + "if [ \"$cur\" = false ] && omarchy-hyprland-session-locked 2>/dev/null; then cur=true; fi; " + "if [ -n \"$cur\" ]; then printf '%s %s\\n' \"$cur\" \"$began\"; last=\"$cur\"; fi; " + "if [ \"$last\" = true ]; then sleep 10; else sleep 60; fi; done"]
         stdout: SplitParser {
             onRead: function (line) {
-                root.setSessionLocked(String(line).trim() === "true");
+                var locked = Model.watcherWord(line, root.barWordAt);
+                if (locked !== null)
+                    root.setSessionLocked(locked);
             }
+        }
+        // A watcher that ends is started again from its own exit, 5 s on:
+        // no timer looks every few seconds whether it is alive.
+        onExited: {
+            if (root.watcherWanted)
+                watcherRestart.start();
         }
     }
 
-    // Restarts the watcher if it exits while lock service stays unreachable.
     Timer {
-        id: watcherSupervisorTimer
+        id: watcherRestart
         interval: 5000
-        repeat: true
-        running: root.ready && !root.lockService
         onTriggered: {
-            if (!root.lockService && !sessionStateWatcher.running)
+            if (root.watcherWanted && !sessionStateWatcher.running)
                 sessionStateWatcher.running = true;
         }
     }
 
     // Screensaver fallback is an in-process toplevel scan (no spawning),
-    // running only while the idle service is unreachable.
-    Timer {
-        id: screensaverScanTimer
-        interval: 10000
-        repeat: true
-        running: root.ready && !root.idleService
-        onTriggered: root.setScreensaverActive(root.screensaverWindowVisible())
+    // made only while the idle service is unreachable. It rides on the
+    // heartbeat (M272: it had a 10-second timer of its own).
+    function lookForScreensaver() {
+        if (!root.idleService)
+            root.setScreensaverActive(root.screensaverWindowVisible());
     }
 
     // omarchy launches the screensaver as "org.omarchy.screensaver", so a
     // toplevel scan is a reliable sandbox-visible proxy for "screensaver up".
+    // The windows are an object model, not a list (M254): Model.js reads it.
     function screensaverWindowVisible() {
-        var toplevels = ToplevelManager.toplevels;
-        if (!toplevels || !toplevels.length)
-            return false;
-        for (let i = 0; i < toplevels.length; i++) {
-            let t = toplevels[i];
-            if (t && t.appId && String(t.appId).toLowerCase() === "org.omarchy.screensaver")
-                return true;
-        }
-        return false;
+        return Model.screensaverUp(ToplevelManager.toplevels);
     }
 
     // Event-driven sources, used whenever the sandboxed lookups succeed.
@@ -1164,7 +1301,10 @@ Item {
         }
     }
 
-    // Fresh baseline resolves suspends down to ~30s.
+    // Fresh baseline resolves suspends down to ~30s. The tracker's one
+    // clock: a second one every minute only did again what this one had
+    // done five seconds before, and going off first after a sleep it hid
+    // the gap from this one (M298).
     Timer {
         id: heartbeatTimer
         interval: 5000
@@ -1176,7 +1316,7 @@ Item {
             root.playingSince = Model.playingNow(root.playingSince, root.playersNow(), now);
             root.playedSeen = Object.assign({}, root.playingSince, root.playedSeen);
             root.openSeen = Model.openKeys(root.windowIds(), root.ignoredApps, root.openSeen);
-            root.steamSeen = Model.steamWindows(root.windowsNow(), root.ignoredApps, root.steamSeen);
+            root.steamSeen = Model.steamWindows(root.windowIds(), root.ignoredApps, root.steamSeen);
             if (State.isSuspendGap(now, root.lastTick, root.suspendGapMs)) {
                 applyState(State.closeActiveBucket(root, root.activeApp, root.activeStart, now, root.todayKey, root.suspendGapMs, root.lastTick));
                 // Roll past midnight before reopening, or wake seconds land on yesterday.
@@ -1186,44 +1326,36 @@ Item {
             } else {
                 root.rolloverIfNeeded();
                 root.commitElapsed(now);
-                root.persist();
+                root.persistOwnDay();
             }
             root.lastTick = now;
+            root.lookForScreensaver();
+            if (root.frontMoved())
+                root.switchActive();
         }
     }
 
-    Timer {
-        id: commitTimer
-        interval: 60000
-        repeat: true
-        running: root.ready
-        onTriggered: {
-            var now = Date.now();
-            root.rolloverIfNeeded();
-            root.commitElapsed(now);
-            root.persist();
-            root.lastTick = now;
-        }
+    // The one way a history write starts: in flight until the file says
+    // saved or failed (M216).
+    function writeHistory() {
+        if (root.historyReadOnly)
+            return;
+        root.saveInFlight = true;
+        historyFile.writeAdapter();
     }
 
     Timer {
         id: saveTimer
         interval: 1500
         repeat: false
-        onTriggered: {
-            if (!root.historyReadOnly)
-                historyFile.writeAdapter();
-        }
+        onTriggered: root.writeHistory()
     }
 
     // Save-retry driver (backoff computed in onSaveFailed).
     Timer {
         id: saveRetryTimer
         repeat: false
-        onTriggered: {
-            if (!root.historyReadOnly)
-                historyFile.writeAdapter();
-        }
+        onTriggered: root.writeHistory()
     }
 
     Connections {

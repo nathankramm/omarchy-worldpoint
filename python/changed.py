@@ -7,7 +7,9 @@ added to and each folder or file it moved, the time of the receipt, and
 `apply` takes them out of the stored scan wherever it is read (the card, the
 report, a plan). A mark holds only while it is newer than the row's own
 measurement, so the row measured again stands as measured, and a full scan
-drops the marks older than itself.
+keeps only the marks made while it ran: it drops the older ones, and the
+ones dated after its own end, which a clock that ran ahead wrote and no
+scan could ever be newer than (M260).
 
     {"schema": 1, "rows": {"trash": t}, "paths": {"<home>/.cache/x": t}}
 
@@ -76,11 +78,14 @@ def noted(doc, rows, paths, t):
     return out
 
 
-def pruned(doc, t):
-    """The document without the marks a measurement begun at `t` settles."""
+def pruned(doc, t, until):
+    """The document with only the marks made while a measurement ran, from
+    `t` to `until`. One made before it began is settled by it. One dated
+    after `until` was written by a clock that ran ahead (M260): what it
+    marks was changed before this measurement, whatever its date says."""
     return {"schema": 1,
-            "rows": {k: v for k, v in doc["rows"].items() if v > t},
-            "paths": {k: v for k, v in doc["paths"].items() if v > t}}  # fmt: skip
+            "rows": {k: v for k, v in doc["rows"].items() if t < v <= until},
+            "paths": {k: v for k, v in doc["paths"].items() if t < v <= until}}  # fmt: skip
 
 
 def whole(c, ctx, at):

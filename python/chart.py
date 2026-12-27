@@ -27,11 +27,13 @@ LINES = ("watch", "low", "critical")
 
 
 def y_top(peak):
-    """A round scale top: 100 GiB, then 50 GiB steps to 500, then 100s."""
-    top = 100 * GIB
-    while top < peak:
-        top += 50 * GIB if top < 500 * GIB else 100 * GIB
-    return top
+    """A round scale top: 100 GiB, then 50 GiB steps to 500, then 100s.
+    Worked out at once (M227): counted up a step at a time, one stored
+    sample with a free space no disk has never came to its end."""
+    if peak <= 100 * GIB:
+        return 100 * GIB
+    step = 50 * GIB if peak <= 500 * GIB else 100 * GIB
+    return int(-(-peak // step)) * step
 
 
 # The free-space scale (M148): two faint gridlines with their sizes, as the

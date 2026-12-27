@@ -17,11 +17,11 @@ description: >
 Worldpoint's time is Active, by its one rule (rule 8 of the shared rules):
 
 > Each minute your laptop is awake goes to exactly one thing. If you used
-> the keyboard, mouse or touchpad in the last 5 minutes, it goes to the app
-> on screen. If not, to what was playing audio or video. Those two are
-> Active. If nothing was playing, to an agent that was working, or else to
-> the program keeping the laptop busy: the laptop on its own, kept in the
-> Ledger. Otherwise it is Idle.
+> the keyboard, mouse or touchpad, pauses under 5 minutes included, it goes
+> to the app on screen. If not, to what was playing audio or video. Those
+> two are Active. If nothing was playing, to an agent that was working, or
+> else to the program keeping the laptop busy: the laptop on its own, kept
+> in the Ledger. Otherwise it is Idle.
 
 It computes every figure; you find the app's and say them.
 
@@ -49,14 +49,18 @@ largest apps and folds the rest into Other: here every app has its own row.
 its `label` (the name the user gave it, or empty), whether it is `hidden`,
 and its all-time `text`.
 
-`periods` has every other week and month Worldpoint recorded, under `weeks`
+`periods` has the other weeks and months Worldpoint recorded, under `weeks`
 and `months`, newest first: each one's `label`, its `total_text`, and
-`apps`, every app in it with its `name` and `text`.
+`apps`, its largest apps with their `name` and `text`. The file holds the
+newest ones: `weeks_left_out` and `months_left_out` say how many older ones
+it leaves out, and each period's `apps_left_out` how many smaller apps.
 
-For a single day or another year, the same command with its date after it
-prints it:
+For one of those, a single day or another year, the same command with its
+date after it prints it whole:
 `json day 2026-11-24`, `json week 2026-11-24`, `json month 2026-10`, `json
-year 2025`. These commands only print; they are the only ones this task runs.
+year 2025`. These commands only print. They are the only ones this task
+runs, and only for a period the files do not hold (rule 3 of the shared
+rules).
 
 A figures file whose `state` is `nothing` has no figures in it: its
 `message` ("No screen time recorded yet") is the whole answer for that

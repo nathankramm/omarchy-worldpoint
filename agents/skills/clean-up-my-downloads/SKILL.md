@@ -15,8 +15,10 @@ description: >
 # Tidying Downloads
 
 Worldpoint lists the files in Downloads that nobody has changed for 90
-days, the biggest first. You show them as one list the user ticks, and
-move only what they tick into the Trash, where it can still be restored.
+days, the biggest first: changed in any way, so a file that arrived since
+with an older date of its own is not among them. You show them as one
+list the user ticks, and move only what they tick into the Trash, where
+it can still be restored.
 
 **The shared rules bind this task:** read `<plugin>/agents/RULES.md` first.
 `<plugin>` is the folder this file is in, three levels up. This task

@@ -22,7 +22,9 @@ on-disk size and stays inside each argument's subvolume (-x):
            subvolume without the category's paths): what deleting it frees
            now (D69); for a category held by snapshots, also the same
            difference within its own subvolume: what it frees once they
-           rotate (D70); the same for each folder the request names alone,
+           rotate (D70); right after, what the category's paths hold
+           together, so a figure the disk moved under can be told (M257);
+           the same difference for each folder the request names alone,
            while the run is young (D99); a kept category's own on-disk
            size (D104); and, last, the own on-disk size of each path the
            request names for it (M132): compsize of that path alone, a
@@ -74,6 +76,12 @@ REMOVE = (  # own-file: printed, the rule and the helper measure-install put the
     "sudo rm /etc/sudoers.d/worldpoint-measure /usr/local/libexec/worldpoint-measure"  # own-file
 )
 PASS_TIMEOUT = 300
+# no pass is started once the run is this many seconds old, and one still
+# running is stopped there. The engine waits this long for the answer and
+# cannot stop a run of root's: past it every pass would be for nobody,
+# beside the engine's next run (M258)
+RUN_BUDGET = 660
+BEGAN = time.monotonic()
 # passes at once, set by main from the disk (workers()); one until then
 WORKERS = 1
 MAX_REQUEST = 1 << 20
@@ -184,17 +192,22 @@ def workers(source):
     return max(1, min(4, len(os.sched_getaffinity(0))))
 
 
-def compsize(args, fds=()):
+def compsize(args, fds=(), clock=time.monotonic):
     """compsize's TOTAL Disk Usage in bytes for `args`, or None when the run
-    failed or ran out of time. `fds` are the pinned folders the args name."""
+    failed or ran out of time: its own, or what is left of the whole run's
+    (M258). `fds` are the pinned folders the args name."""
     if not args:
         return 0
+    left = RUN_BUDGET - (clock() - BEGAN)
+    if left <= 0:
+        TIMED_OUT.append(True)
+        return None
     try:
         p = subprocess.run(
             [*NICE, COMPSIZE, "-b", "-x", *args],
             capture_output=True,
             text=True,
-            timeout=PASS_TIMEOUT,
+            timeout=min(PASS_TIMEOUT, left),
             check=False,
             pass_fds=tuple(fds),
             stdin=subprocess.DEVNULL,
@@ -623,6 +636,13 @@ def measure(reach, unreached, request, home, uid, disk=compsize):
         if isinstance(cat, dict) and cat.get("kept") is True:
             return kept(cid, cat, home, uid, disk)
         result = category(cid, cat, *args)
+        if result["state"] == "ok":
+            # what the row's paths hold, measured right after: what it frees
+            # is the total minus a later pass, so data removed elsewhere in
+            # between counts as the row's, and only this shows it (M257)
+            own = kept(cid, cat, home, uid, disk)
+            if own["state"] == "ok":
+                result["own_bytes"] = own["size_bytes"]
         if result["state"] == "ok" and isinstance(cat.get("each"), list):
             result["each"] = each(cid, cat, args, started)
         return result

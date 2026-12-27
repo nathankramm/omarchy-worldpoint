@@ -37,7 +37,8 @@
 #
 # The engine writes every report file itself, atomically (report --out), so
 # this script never makes or removes a file. WORLDPOINT_SPACE_ENGINE and
-# WORLDPOINT_PYTHON override the engine and its interpreter (tests). The toast,
+# WORLDPOINT_PYTHON name a test's own engine and interpreter, under the test
+# suite only. The toast,
 # the failure line and the agent launcher are bin/handoff.sh's.
 set -uo pipefail
 
@@ -51,12 +52,20 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 plugin=$(cd "$here/.." && pwd)
 # shellcheck source=bin/handoff.sh
 source "$here/handoff.sh"
-engine=${WORLDPOINT_SPACE_ENGINE:-$plugin/python/disk_space.py}
+engine=$plugin/python/disk_space.py
 # The system Python, not a `python3` on PATH that may be an older mise/pyenv
 # shim (the engine needs 3.11+ for tomllib).
-python=${WORLDPOINT_PYTHON:-/usr/bin/python3}
+python=/usr/bin/python3
+# A test names its own engine and interpreter, and only a test (M230): on a
+# live install a name left in the environment starts no program of its choosing.
+if [[ ${WORLDPOINT_TESTING:-} == 1 ]]; then
+  engine=${WORLDPOINT_SPACE_ENGINE:-$engine}
+  python=${WORLDPOINT_PYTHON:-$python}
+fi
 state=${XDG_STATE_HOME:-$HOME/.local/state}/worldpoint
 skill=$plugin/agents/skills/disk-cleanup/SKILL.md
+# what every task obeys, this one too (M236)
+rules=$plugin/agents/RULES.md
 
 notify() {
   handoff_notify "$@"
@@ -86,6 +95,7 @@ engine_report() {
 
 ask() {
   local path prompt goal topic=()
+  handoff_never_real ask
   case "${1:-}" in
     boot | readonly) topic=(--topic "$1") ;;
   esac
@@ -93,6 +103,7 @@ ask() {
   # menu's Ask agent does (the card closes on this click: silence would read
   # as a click that did nothing)
   handoff_agent_ready || exit 1
+  handoff_clear_old
   # Ask agent counts as seen: the reclaimable now becomes the review baseline
   # (D58). A failure here never stops the hand-off.
   "$python" "$engine" seen >/dev/null 2>&1 || true
@@ -107,7 +118,9 @@ ask() {
 $goal
 Read the report at $path and follow the disk-cleanup skill:
   $skill
-If your harness has no skill mechanism, read that file directly and follow it.
+under the rules every Worldpoint task shares:
+  $rules
+If your harness has no skill mechanism, read those two files directly and follow them.
 PROMPT
   )
   open_agent "$prompt"
@@ -176,6 +189,7 @@ readme() {
 
 copy_report() {
   local text
+  handoff_never_real copy
   # on failure, run it once more for its error: no file is made for it
   if ! text=$("$python" "$engine" report --md 2>/dev/null); then
     engine_report --md
@@ -188,6 +202,7 @@ copy_report() {
 
 save_report() {
   local dir="$HOME/Documents" name
+  handoff_never_real save
   name="worldpoint-disk-space-$(date +%F).md"
   mkdir -p "$dir" || fail "Cannot create ~/Documents."
   engine_report --md --out "$dir/$name"
@@ -219,13 +234,40 @@ rule_of() {
   echo "$1 ALL=(root) NOPASSWD: $helper_dest \"\""
 }
 
+# pacman is asked only for what is missing (M196). `-S --needed` skips a
+# package that is up to date, but one the package lists hold a newer version
+# of it upgrades, alone: a partial upgrade, which Arch does not support.
+# python is not named at all: the engine that got the user here runs on it.
+measure_packages=(compsize btrfs-progs)
+
+# Those of them nothing installed provides, one per line, by pacman's own
+# test (-T: 0 it is there, 127 it is not). Any other answer: pacman could
+# not say, and nothing is installed on a guess.
+missing_packages() {
+  local name code
+  for name in "${measure_packages[@]}"; do
+    code=0
+    pacman -T "$name" >/dev/null 2>&1 || code=$?
+    case $code in
+      0) ;;
+      127) echo "$name" ;;
+      *) return 1 ;;
+    esac
+  done
+}
+
 # The reviewed steps, shared by measure-install and setup's root half (D80):
 # each runs through "$@" (sudo, or nothing as root, or the test recorder).
 # $measure_tmp holds the rule; pacman_flags is --noconfirm without a terminal.
 pacman_flags=()
 install_steps() {
-  "$@" pacman -S --needed "${pacman_flags[@]}" compsize btrfs-progs python &&
-    "$@" install -d -o root -g root -m 0755 /usr/local/libexec &&
+  local names missing=()
+  names=$(missing_packages) || return 1
+  [[ -z $names ]] || mapfile -t missing <<<"$names"
+  if ((${#missing[@]})); then
+    "$@" pacman -S --needed "${pacman_flags[@]}" "${missing[@]}" || return 1
+  fi
+  "$@" install -d -o root -g root -m 0755 /usr/local/libexec &&
     "$@" install -o root -g root -m 0755 "$helper_src" "$helper_dest" &&
     "$@" visudo -cf "$measure_tmp" &&
     "$@" install -o root -g root -m 0440 "$measure_tmp" "$rule_dest"
@@ -245,11 +287,17 @@ measure_install() {
     echo "refusing: the user name '$user' is not a plain login name" >&2
     exit 1
   fi
-  local rule
+  local rule names packages
   rule=$(rule_of "$user")
+  names=$(missing_packages) || {
+    echo "stopped: pacman could not say which packages are installed" >&2
+    exit 1
+  }
+  packages="no package is missing: pacman is not run"
+  [[ -z $names ]] || packages="sudo pacman -S --needed ${names//$'\n'/ }"
   cat <<STEPS
 This installs Worldpoint's read-only exact measure for $user:
-  1. sudo pacman -S --needed compsize btrfs-progs python
+  1. $packages
   2. sudo install -d -o root -g root -m 0755 /usr/local/libexec
   3. sudo install -o root -g root -m 0755 $helper_src $helper_dest
   4. the sudoers rule, written to a temp file:

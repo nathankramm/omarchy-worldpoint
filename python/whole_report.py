@@ -26,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 
+import standins
 import unused_store
 
 TIMEOUT = 120
@@ -40,7 +41,9 @@ FAILED = "This part could not be made: {why}."
 
 
 def engine(name, env):
-    return os.environ.get(env) or os.path.join(HERE, name)
+    """This plugin's engine, or under the test suite the one a test names
+    (M230): never one a live environment names."""
+    return standins.named(env) or os.path.join(HERE, name)
 
 
 def run(argv):

@@ -138,6 +138,15 @@ def task_size(size):
     return f"{wholes} MiB"
 
 
+def read_to(size):
+    """The step task_size() reads a size in: a tenth of a GiB from 1 GiB, a
+    whole MiB from 10 MiB, a tenth of a MiB under that. Half of it is what
+    two sizes may differ by and still read within one step (M297)."""
+    if size >= GIB:
+        return GIB // 10
+    return MIB if size >= 10 * MIB else MIB // 10
+
+
 # a nonzero size under the least the card names in MiB (M134)
 UNDER_MIB = "under 1 MiB"
 

@@ -1236,7 +1236,7 @@ Item {
                 required property var modelData
                 readonly property string appPage: cacheRow.modelData.page
                 // the folder opens in Disktree where its row has the command
-                readonly property bool opens: hc.disktree && cacheRow.modelData.open !== undefined && cacheRow.modelData.open.length > 0
+                readonly property bool opens: hc.disktree && Model.opensDisktree(cacheRow.modelData.open)
                 width: caches_.width
                 height: Style.space(8) + hc.rowHeight + Math.ceil(controlMetrics.height)
 

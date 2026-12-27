@@ -54,6 +54,7 @@ import catalog
 import disk_space as space
 import measure
 import minutes
+import names as filenames
 import screen_time as clock
 import units
 
@@ -318,7 +319,10 @@ def room(report):
     line. Worldpoint does the subtraction, in GiB and in GB, so a task only
     puts the user's size beside a figure."""
     disk = report.get("disk") or {}
-    avail = disk.get("avail")
+    # free space as the report read it when it was made (M255), else its
+    # newest sample's, which is up to 15 minutes old
+    now = disk.get("avail_now")
+    avail = now if units.whole(now, 0) else disk.get("avail")
     if not units.whole(avail, 0):
         return {"schema": SCHEMA, "state": "not-measured", "free": None, "fits": [],
                 "units": ROOM_UNITS, "note": "Free space has not been measured yet."}  # fmt: skip
@@ -468,8 +472,11 @@ LONG_DAY_MS = 23 * 3_600_000
 LONG_DAYS_LISTED = 10
 # M154: the rule, Worldpoint's own words, the README's paragraph
 COUNTS = minutes.RULE_TEXT
+# the lock and the screensaver only keep a minute from being "by you"
+# (minutes.label_minute): with something playing it is Active all the same
 PAUSES = (
-    "The lock screen, the screensaver and Pause stop the count. A minute with no "
+    'Pause stops the count. A locked screen or the screensaver is never "by you": under '
+    "either, a minute counts only while something is playing. A minute with no "
     "keyboard, mouse or touchpad for 5 minutes and nothing playing is not counted: it "
     "goes to an agent working or a program keeping the laptop busy (on its own, kept "
     "in the Ledger), or else it is Idle."
@@ -481,7 +488,7 @@ AWAKE_ON = (
 )
 AWAKE_OFF = (
     "Stay Awake is off: Omarchy starts the screensaver, then the lock, when the "
-    "computer is left alone, and the count stops."
+    "computer is left alone. Under either, a minute counts only while something is playing."
 )
 
 
@@ -550,9 +557,15 @@ NOTHING = "No screen time recorded yet"
 
 def nothing(message):
     """The figures of a period with nothing to report: the engine's own line
-    (its first, printable, cut), and no figure at all."""
+    (its first, printable, cut), and no figure at all. An engine that gave
+    no line stopped on a fault, and the figures say that in the card's
+    words (M250): a fault is never told as "nothing recorded yet"."""
     line = "".join(c for c in message.strip().split("\n")[0] if c.isprintable())
-    return {"schema": SCHEMA, "state": "nothing", "message": line[:200] or NOTHING}
+    return {
+        "schema": SCHEMA,
+        "state": "nothing",
+        "message": line[:200] or clock.MESSAGES["error"],
+    }
 
 
 def folder(path):
@@ -605,14 +618,36 @@ LEDGER_HOLDS = (
 )
 LEDGER_NEVER = (
     "Window titles, what was playing, web addresses, file paths, command lines, what is "
-    "in an agent's files, or a single key you pressed."
+    "in an agent's files, or a single key you pressed. An app is kept under its window's "
+    "id or its program's name and nothing more; of a web address only a web app's site "
+    "name, which its window id carries."
 )
 LEDGER_LOOKS = (
     "Each minute: the window in front and the screen lock; whether the keyboard, mouse "
     "or touchpad was used in the last 5 minutes; which media players say they are "
-    "playing; each of your own programs' names, processor time and bytes read and "
-    "written; and when each agent's files last changed, never what is in them."
+    "playing; every running program's name and processor time, and for your own the "
+    "bytes read and written; and when each agent's files last changed, never what is "
+    "in them."
 )
+
+
+# how someone deletes what was recorded: forget.py's own account of what
+# goes, what stays and what it does not reach (M81, M191), under the place
+# the Ask page has the row at
+DELETE_HOW = (
+    "In the card: {where}. It asks once, then moves everything Worldpoint recorded to the "
+    "Trash, where it stays until the Trash is emptied. Your names, protected folders and "
+    "kept apps stay. Backups and reports you saved yourself are your own files: it does "
+    "not move them."
+)
+NO_DELETE_ROW = "There is no one-click delete."
+
+
+def to_delete(doc):
+    """How to delete what was recorded, by the catalog: a row the page
+    shows is said where it is, and never as something still to come (M267)."""
+    where = catalog.where(doc, catalog.DELETE)
+    return DELETE_HOW.format(where=where) if where else NO_DELETE_ROW
 
 
 def about(agent=""):
@@ -642,7 +677,7 @@ def about(agent=""):
             {"what": "Screen time",
              "size_text": size_text(clock.DATA_DIR),
              "detail": "Each app's Active time, per day and per hour: the minutes that went to "
-                       "you, to something playing, to an agent working or to a busy program. "
+                       "you or to something playing. "
                        "Not what was typed, seen or opened inside an app, and no web addresses.",
              "where": folder(clock.DATA_DIR)},
             {"what": "Ledger",
@@ -669,8 +704,7 @@ def about(agent=""):
             "figures go to your AI only when you ask, and then under that AI's own terms."
         ),
         "private": "Its folders and files can be read by your account only.",
-        "to_delete": "There is no one-click delete yet: Delete my history is built and not "
-                     "switched on.",
+        "to_delete": to_delete(catalog.load()),
     }  # fmt: skip
 
 
@@ -959,7 +993,7 @@ def main(argv=None):
         doc = feedback(now)
     else:
         doc = health(now)
-    print(json.dumps(doc, ensure_ascii=False))
+    print(filenames.json_text(doc))
     return 0
 
 

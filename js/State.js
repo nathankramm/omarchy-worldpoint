@@ -51,13 +51,22 @@ function hoursOf(day, model) {
   return out
 }
 
+// An app's time so far in a day's apps, as a number (M251). Text a hand
+// edit left there ("5400000") was joined on as text by every span after
+// it, and so was what every object holds under a name an application may
+// choose for its id ("constructor"): neither is a number, so both read 0.
+function msSoFar(apps, app) {
+  var ms = Number(apps[app])
+  return isFinite(ms) && ms > 0 ? ms : 0
+}
+
 // Add [start, end) of `app` to `day`: total, the app and the hours it spans.
 // A fresh day object; the input is never mutated.
 function addSpan(day, app, start, end, model) {
   var dur = end - start
   if (!app || !isFinite(dur) || dur <= 0) return day
   var apps = Object.assign({}, day.apps)
-  apps[app] = (apps[app] || 0) + dur
+  apps[app] = msSoFar(apps, app) + dur
   var hours = hoursOf(day, model)
   var cursor = start
   var guard = 0
@@ -293,7 +302,7 @@ function advanceRollover(state, now, newKey, suspendGapMs, lastTick) {
     var total = old.total || 0
     for (var dk in delta.apps) {
       if (!Object.prototype.hasOwnProperty.call(delta.apps, dk)) continue
-      apps[dk] = (apps[dk] || 0) + delta.apps[dk]
+      apps[dk] = msSoFar(apps, dk) + delta.apps[dk]
       total += delta.apps[dk]
     }
     var hours = hoursOf(old, modelFor(state))

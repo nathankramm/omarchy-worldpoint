@@ -18,11 +18,11 @@ the year from its figures.
 Worldpoint's time is Active, by its one rule (rule 8 of the shared rules):
 
 > Each minute your laptop is awake goes to exactly one thing. If you used
-> the keyboard, mouse or touchpad in the last 5 minutes, it goes to the app
-> on screen. If not, to what was playing audio or video. Those two are
-> Active. If nothing was playing, to an agent that was working, or else to
-> the program keeping the laptop busy: the laptop on its own, kept in the
-> Ledger. Otherwise it is Idle.
+> the keyboard, mouse or touchpad, pauses under 5 minutes included, it goes
+> to the app on screen. If not, to what was playing audio or video. Those
+> two are Active. If nothing was playing, to an agent that was working, or
+> else to the program keeping the laptop busy: the laptop on its own, kept
+> in the Ledger. Otherwise it is Idle.
 
 **The shared rules bind this task:** read `<plugin>/agents/RULES.md` first.
 `<plugin>` is the folder this file is in, three levels up. This task only reads.
@@ -46,8 +46,9 @@ files, one for each of these:
 began, and `all_time_text`, which says since when Worldpoint has counted.
 `hours year` has the year's `busiest_hours` and `busiest_days`.
 
-For another year, `json year 2025` prints it. These commands only print;
-they are the only ones this task runs.
+For another year, `json year 2025` prints it. These commands only print.
+They are the only ones this task runs, and only for a period the files do
+not hold (rule 3 of the shared rules).
 
 A figures file whose `state` is `nothing` has no figures in it: its
 `message` ("No screen time recorded yet") is the whole answer for that

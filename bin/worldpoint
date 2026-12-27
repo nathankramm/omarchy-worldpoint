@@ -101,7 +101,7 @@
 # worked out here, and every part only reads. A part that fails says so in
 # one line and the rest still prints; when no part can be made a toast says
 # so, the journal has the reason, and nothing is written. WORLDPOINT_TIME_ENGINE, WORLDPOINT_SPACE_ENGINE and
-# WORLDPOINT_PYTHON override the engines and their interpreter (tests).
+# WORLDPOINT_PYTHON name a test's own engines and interpreter, under the test suite only.
 set -uo pipefail
 
 # The menu comes first, before anything else is read (M70): bash reads every
@@ -133,11 +133,19 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 plugin=${here%/bin}
 # shellcheck source=bin/handoff.sh
 source "$here/handoff.sh"
-time_engine=${WORLDPOINT_TIME_ENGINE:-$plugin/python/screen_time.py}
-space_engine=${WORLDPOINT_SPACE_ENGINE:-$plugin/python/disk_space.py}
+time_engine=$plugin/python/screen_time.py
+space_engine=$plugin/python/disk_space.py
 # The system Python, not a `python3` on PATH that may be an older mise/pyenv
 # shim (the engines need 3.11+).
-python=${WORLDPOINT_PYTHON:-/usr/bin/python3}
+python=/usr/bin/python3
+# A test names its own engines and interpreter, and only a test (M230): on a
+# live install a name left in the environment, or written before one of the
+# commands an AI may run unasked, starts no program of its choosing.
+if [[ ${WORLDPOINT_TESTING:-} == 1 ]]; then
+  time_engine=${WORLDPOINT_TIME_ENGINE:-$time_engine}
+  space_engine=${WORLDPOINT_SPACE_ENGINE:-$space_engine}
+  python=${WORLDPOINT_PYTHON:-$python}
+fi
 state=${XDG_STATE_HOME:-$HOME/.local/state}/worldpoint
 skills=$plugin/agents/skills
 skill=$skills/disk-cleanup/SKILL.md
@@ -174,13 +182,14 @@ ask() {
     boot | readonly) exec "$here/worldpoint-space" ask "$1" ;;
   esac
   handoff_agent_ready || exit 1
+  handoff_clear_old
   path="$state/report-$(date +%Y-%m-%dT%H%M%S).md"
   case "${1:-}" in
     unused)
       handoff_write "$path" report_unused_md
       # The plugin removes nothing, and each removal is the user's own yes to
-      # one app. Claude starts in plan mode (handoff_open_agent), so it can run
-      # nothing before the user approves. Any other agent is one the user
+      # one app. Claude starts in its ask-first mode (handoff_open_agent act,
+      # below), so a removal meets its own prompt. Any other agent is one the user
       # opens (M182), maybe free to run commands unasked: its prompt tells
       # it to run no removal at all.
       if handoff_plans_first; then
@@ -216,7 +225,7 @@ PROMPT
       # asking, and every removal meets Claude's own approval (M183)
       mapfile -t allow < <(
         read_rules "$path"
-        receipt_rules remove-apps-i-dont-use
+        rules_of receipt remove-apps-i-dont-use
       )
       handoff_open_agent "$prompt" act "${allow[@]}"
       ;;
@@ -388,7 +397,7 @@ plan_out() {
 # the last. Worldpoint reads free space both times and writes the line; a
 # task with a plan hands that plan over, so the receipt is the plan's own.
 receipt_out() {
-  local task=${1:-} word json=() rest=()
+  local task=${1:-} word json=() rest=() of=() mark=()
   # --json, wherever it stands: the answer as JSON for a task's AI; a person
   # gets the one plain sentence (M90)
   for word in "${@:2}"; do
@@ -398,9 +407,14 @@ receipt_out() {
     "$python" -I "$plugin/python/receipt.py" done "$task" "${json[@]}" "${rest[@]}"
     return
   fi
+  # the mark of the plan in hand (M206) is the receipt's word, which holds
+  # the plan worked out now against it; what else follows is the plan's
+  for word in "${rest[@]:1}"; do
+    if [[ $word == plan:* ]]; then mark=("$word"); else of+=("$word"); fi
+  done
   case "$task" in
     empty-the-trash | clean-up-my-downloads | clear-an-apps-cache | remove-an-app-completely | free-up-space)
-      plan_out "$task" "${rest[@]:1}" | "$python" -I "$plugin/python/receipt.py" start "$task" "${json[@]}"
+      plan_out "$task" "${of[@]}" | "$python" -I "$plugin/python/receipt.py" start "$task" "${json[@]}" "${mark[@]}"
       ;;
     *) "$python" -I "$plugin/python/receipt.py" start "$task" "${json[@]}" ;;
   esac
@@ -422,17 +436,17 @@ receipt_out() {
 # command that changes the user's files, apps or settings is ever among
 # them: each meets Claude Code's own prompt (M183).
 # tests/test_allowed_rules.py holds every hand-off to it.
-read_rules() {
-  local file
-  printf 'Read(/%s/**)\n' "$plugin/agents"
-  for file in "$@"; do printf 'Read(/%s)\n' "$file"; done
+#
+# Each rule is made in python/plans.py and nowhere here (M220): a path or
+# a name is never printed into a rule by this script. A folder whose name
+# holds one of a rule's own signs is in no rule, and is asked about.
+#   rules_of read FILE...        the skills, and the files written for a task
+#   rules_of fit | ready FILE | plan TASK | receipt TASK | receipt-start TASK
+rules_of() {
+  "$python" -I "$plugin/python/plans.py" rules "$@"
 }
-
-# The receipt's two commands for a task with no plan of its own, by their
-# first words: Worldpoint's own command, which runs nothing but itself.
-receipt_rules() {
-  printf 'Bash(%s receipt %s start --json)\n' "$here/worldpoint" "$1"
-  printf 'Bash(%s receipt %s --json *)\n' "$here/worldpoint" "$1"
+read_rules() {
+  rules_of read "$@"
 }
 
 # Empty the trash and Clean up my Downloads plan from what is there now, not
@@ -469,7 +483,8 @@ ready() {
   # only the name under the state folder is checked: the default folder,
   # ~/.local/state/worldpoint, has a dot in its own path (run 7e, item 25)
   name=${file#"$state/"}
-  if [[ $file != "$state/$name" || ! $name =~ ^task-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}-plan\.json$ ]]; then
+  # (a hand-off from before M222 named its plan without the process id)
+  if [[ $file != "$state/$name" || ! $name =~ ^task-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}(-[0-9]+)?-plan\.json$ ]]; then
     echo "usage: worldpoint ready $state/task-<time>-plan.json" >&2
     return 2
   fi
@@ -506,7 +521,10 @@ task() {
     looking=" I was looking at the ${BASH_REMATCH[1]} ${BASH_REMATCH[2]}: start there, with the ${BASH_REMATCH[1]} before it beside it."
   fi
   handoff_agent_ready || exit 1
-  stamp=$(date +%Y-%m-%dT%H%M%S)
+  handoff_clear_old
+  # the second, then this run's own process id (M222): two hand-offs in
+  # one second wrote over each other's files, and each AI read the later plan
+  stamp=$(date +%Y-%m-%dT%H%M%S)-$$
   case "$name" in
     # it measures first (M90): the AI opens now, and the figures and the
     # plan follow, written whole, while it starts (M102)
@@ -531,7 +549,7 @@ task() {
     rule="This task only reads: change nothing, and ask only what the skill asks, once."
     # the one command a task that reads may run, for the size the user
     # names: Worldpoint's own, which only reads (M99)
-    [[ $name == will-something-fit-on-my-disk ]] && allow=("Bash($here/worldpoint fit *)")
+    [[ $name == will-something-fit-on-my-disk ]] && mapfile -t allow < <(rules_of fit)
   else
     # A task that changes something (M92). Where its plan needs nothing the
     # user has yet to say (or the card said which app: app:<id>), Worldpoint
@@ -557,7 +575,7 @@ task() {
       # planned again, once (M100): planning writes only Worldpoint's note
       # of the folder. The backup itself is asked about (M183)
       [[ $planned == back-up-my-history ]] &&
-        allow+=("Bash($here/worldpoint plan $planned *)")
+        mapfile -t -O "${#allow[@]}" allow < <(rules_of plan "$planned")
       rule="This task changes something, and its plan is already written for you: $plan_file. If the plan has nothing to run, say what its notes say and stop: ask nothing. Otherwise ask me the plan's question, word for word, once, and change nothing before my yes."
     else
       if [[ $planned != - ]]; then
@@ -565,10 +583,12 @@ task() {
         # changes nothing, and the receipt's, by their first words. The
         # names command and the guarded move change something: each is
         # asked about (M183)
-        allow=("Bash($here/worldpoint plan $planned *)")
+        mapfile -t allow < <(rules_of plan "$planned")
         if [[ $planned != rename-or-hide-an-app ]]; then
-          mapfile -t -O "${#allow[@]}" allow < <(receipt_rules "$planned")
-          allow+=("Bash($here/worldpoint receipt $planned start * --json)")
+          mapfile -t -O "${#allow[@]}" allow < <(
+            rules_of receipt "$planned"
+            rules_of receipt-start "$planned"
+          )
         fi
       fi
       # what is still to choose, said plainly (run 7e, item 26): never
@@ -621,10 +641,10 @@ task_measured() {
   done
   plan_file="$state/task-$stamp-plan.json"
   files+=("$plan_file")
-  mkdir -p "$state"
+  handoff_folder "$state"
   (measure_then_plan "$row" "$plan_file" "$name" "${pairs[@]}" </dev/null >/dev/null 2>&1 &)
   mapfile -t allow < <("$python" -I "$plugin/python/plans.py" fixed "$name")
-  allow+=("Bash($here/worldpoint ready $plan_file)")
+  mapfile -t -O "${#allow[@]}" allow < <(rules_of ready "$plan_file")
   mapfile -t -O "${#allow[@]}" allow < <(read_rules "${files[@]}")
   rule="This task changes something. Worldpoint is measuring what is there now while you start. Before anything else, tell me so in these words: \"$measuring_first\" Then run $here/worldpoint ready $plan_file and wait for it. It prints the plan once it is ready, and the other files are written by then. If it says it is still measuring, run it again. If the plan has nothing to run, say what its notes say and stop: ask nothing. Otherwise ask me the plan's question, word for word, once, and change nothing before my yes."
   if handoff_plans_first; then
@@ -756,13 +776,12 @@ do_own() {
       "$python" -I "$plugin/python/forget.py" apply
       ;;
     restore)
-      # a backup the card offered, and only that one (M173); the tracker
-      # runs this itself once it has let go, as for Delete my history
-      "$python" -I "$plugin/python/backup.py" offered "$arg" || {
-        echo "That backup is not in your Backups folder."
-        exit 2
-      }
-      "$python" -I "$plugin/python/backup.py" restore "$arg"
+      # a backup the card offered, and only that one (M173): the restore's
+      # own check, whoever asks (M205). The tracker runs this itself once
+      # it has let go, as for Delete my history. In this script's place:
+      # the tracker's limit stops the command it started and goes on when
+      # that one ends, and the restore still has its folders to put back
+      exec "$python" -I "$plugin/python/backup.py" restore "$arg"
       ;;
   esac
 }
@@ -779,6 +798,13 @@ ask_app() {
   }
   task clear-an-apps-cache "app:$app"
 }
+
+# No verb that writes or hands off runs on the real account's folders
+# under the test suite (M282). The verbs that are one command of Python's
+# (names, move-to-trash, backup) refuse there.
+case "$1" in
+  ask | ask-unused | ask-app | task | do | copy | save) handoff_never_real "$1" ;;
+esac
 
 case "$1" in
   ask) ask "${2:-}" ;;
@@ -828,7 +854,7 @@ case "$1" in
   apps-json) exec "$python" -I "$plugin/python/apps_store.py" show ;;
   import) exec "$python" -I "$plugin/python/import_old.py" "${@:2}" ;;
   *)
-    echo "usage: worldpoint menu|ask [unused|boot|readonly]|ask-unused|ask-app <page>|task <id> [kind:key|app:<id>]|do <what> [...]|plan <id> [...]|backup <folder>|backup --planned|receipt <task> [start|part ...] [--json]|names <verb> <key> [label]|ask-page|agent-ready|json <what> [key]|fit <size>|ready <plan>|move-to-trash downloads <path>|cache <app> <path>|scanned <path>|copy|save|time-json [period]|apps-json|import --dry-run|--apply" >&2
+    echo "usage: worldpoint menu|ask [unused|boot|readonly]|ask-unused|ask-app <page>|task <id> [kind:key|app:<id>]|do <what> [...]|plan <id> [...]|backup <folder>|backup --planned <folder>|receipt <task> [start|part ...] [--json]|names <verb> <key> [label]|ask-page|agent-ready|json <what> [key]|fit <size>|ready <plan>|move-to-trash downloads <path>|cache <app> <path>|scanned <path>|copy|save|time-json [period]|apps-json|import --dry-run|--apply" >&2
     exit 2
     ;;
 esac

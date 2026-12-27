@@ -56,6 +56,13 @@ PIN_DEPTH = 4
 PIN_SKIP = frozenset({"node_modules", "target", ".git", ".cache", ".local", ".cargo",
                       ".rustup", ".npm", "go"})  # fmt: skip
 PIN_FILES = ("rust-toolchain.toml", "rust-toolchain")
+# What the row says of that search, never more than it did (M259): "four"
+# is PIN_DEPTH, and a mount point of another disk is never entered (M256)
+RUST_NOTE = (
+    "Toolchains that are not the default and that nothing found pins: no "
+    "override, and no rust-toolchain file up to four folders below the home "
+    "on this disk. A project deeper down, or on another disk, may still pin one."
+)
 # Chromium's cache folders, by the names Chromium gives them (D129)
 ELECTRON_CACHES = ("Cache", "Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache",
                    "DawnWebGPUCache", "GrShaderCache", "GraphiteDawnCache",
@@ -197,19 +204,23 @@ def pinned(ctx):
             parts = line.split("\t")
             if len(parts) == 2 and parts[1].strip():
                 pins.add(parts[1].strip())
-    for path in pin_files(ctx.home):
+    for path in pin_files(ctx.home, ctx.foreign):
         channel = channel_of(path)
         if channel:
             pins.add(channel)
     return pins
 
 
-def pin_files(home):
+def pin_files(home, foreign=frozenset()):
+    """The rust-toolchain files under `home`. `foreign`: the mount points
+    the search never enters, as no walk does (walk.py, M256): a network
+    share in the home would be read through on every scan."""
     out = []
     for top, dirs, files in os.walk(home):
         depth = top[len(home) :].count(os.sep)
         dirs[:] = [] if depth >= PIN_DEPTH else sorted(
             d for d in dirs if d not in PIN_SKIP and not os.path.islink(os.path.join(top, d))
+            and os.path.join(top, d) not in foreign
         )  # fmt: skip
         out += [os.path.join(top, f) for f in PIN_FILES if f in files]
     return out
@@ -250,9 +261,7 @@ def rust_toolchains(ctx):
     return dev("rust-toolchains", ctx, folder, [p for _, p in spare],
                [["rustup", "toolchain", "uninstall", n] for n, _ in spare], [RUSTUP_ASK],
                "rustup reinstalls a toolchain on demand: a large download",
-               "Toolchains that are not the default and that no override or "
-               "rust-toolchain file under the home pins.",
-               qualifier=f"{len(spare)} unpinned", items=[
+               RUST_NOTE, qualifier=f"{len(spare)} with no pin found", items=[
                    {"path": p, "name": n} for n, p in spare])  # fmt: skip
 
 
@@ -262,6 +271,10 @@ def cargo_registry(ctx):
     home = os.environ.get("CARGO_HOME") or os.path.join(ctx.home, ".cargo")
     cache = os.path.join(home, "registry", "cache")
     if not os.path.isdir(cache) or os.path.islink(cache):
+        return None
+    # the row's one command moves the folder whole: never with a disk
+    # mounted in it (M209)
+    if ctx.holds_mount(cache):
         return None
     return dev("cargo-registry", ctx, cache, [cache], [[*TRASH, cache]],
                [["du", "-sh", "--", cache]], ".crate files re-download on the next build",
@@ -342,16 +355,23 @@ def app_name(app):
     return name[:1].upper() + name[1:]
 
 
-def waiting_text(apps):
+def waiting_text(apps, said=app_name):
     """ "close Claude first", "close Claude and Obsidian first", "close 3 apps
-    first": the running apps whose caches wait for them to close (D134)."""
+    first": the running apps whose caches wait for them to close (D134).
+    `said`: how a name is said. The Markdown report says one as data (M235)."""
     if not apps:
         return ""
     if len(apps) == 1:
-        return f"close {app_name(apps[0])} first"
+        return f"close {said(apps[0])} first"
     if len(apps) == 2:
-        return f"close {app_name(apps[0])} and {app_name(apps[1])} first"
-    return f"close {len(apps)} apps first"
+        return f"close {said(apps[0])} and {said(apps[1])} first"
+    return waiting_count(len(apps))
+
+
+def waiting_count(n):
+    """ "close 1 app first", "close 3 apps first": the same with no app
+    named, for a report that names none (M199)."""
+    return f"close {n} app{'s' if n != 1 else ''} first"
 
 
 def electron_caches(ctx):
@@ -366,6 +386,8 @@ def electron_caches(ctx):
         if categories.touches(folder, ctx.protected):
             continue
         caches = [c for c in caches if not filenames.unusual(c)]
+        # nor a folder with a disk mounted in it: the Trash would take it (M209)
+        caches = [c for c in caches if not ctx.holds_mount(c)]
         sizes = [size_of(ctx, [c]) for c in caches]
         if not caches or sum(sizes) == 0:
             continue

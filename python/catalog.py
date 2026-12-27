@@ -26,6 +26,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import backup
+import copies
 import settings
 import unused_store
 
@@ -92,6 +93,9 @@ PICKS = {
         "title": "Clear an app's cache",
         "intro": "Pick an app: its cache goes to the Trash, and the app builds it again.",
         "empty_text": "No app has a cache folder Worldpoint is sure is its own.",
+        # ... and while the stored apps were worked out under "Report for
+        # your AI: totals only", which lists none (M240)
+        "totals_text": "Totals only is on: no cache folder is listed.",
         "size": "cache",
         # a cache's size is what it takes on disk, said so (M132)
         "says": "takes {size}",
@@ -111,14 +115,20 @@ RESTORE_INTRO = "What is here now is kept beside it, never deleted."
 RESTORE_EMPTY = "No backup is in your Backups folder yet."
 RESTORE_QUESTION = "Set your history aside and restore this?"
 RESTORE_YES = "Restore"
+# Delete my history (M191): its question says what a delete does not reach,
+# in copies.py's words, counted where the row has room for the counts
+DELETE = "delete-my-history"
+STAYS_QUESTION = "To the Trash? {stays}"
+STAYS_BOTH = "To the Trash? Backups and saved files stay"
 # The header says whose AI answers, not that every row is answered by it:
 # some rows Worldpoint does itself (M77).
 YOUR_AI = "Your AI: "
 NO_AI = YOUR_AI + "none chosen"
 NO_AI_HINT = "Choose one in Omarchy menu › Install › AI"
 # Every AI `omarchy default agent` can set, by its command, under the name
-# Omarchy's own menu gives it (Install › AI › CLI, omarchy-menu.jsonc; a test
-# holds this to that file where Omarchy is installed). The last four are not
+# Omarchy's own menu gives it (Install › AI › CLI, omarchy-menu.jsonc;
+# tools/omarchy_names.py holds this to an installed Omarchy's file, and the
+# suite to a list pinned by hand, M273). The last four are not
 # on that list: Omarchy's desktop list names OpenClaw and Hermes, Pi is its
 # own name, and `local` is whichever local model Omarchy starts. Any other
 # command is shown as it is.
@@ -347,9 +357,22 @@ def page_order(row):
     return (row["kind"] == "act", row["order"])
 
 
-def page_row(row, exact):
+def delete_question(plain, backups, saved):
+    """Delete my history's question: the catalog's own while no copy of the
+    history lies outside Worldpoint's folders; else what stays, with the
+    counts where they fit the row and the kinds alone where they do not
+    (M191)."""
+    left = copies.stays(backups, saved)
+    if not left:
+        return plain
+    asked = STAYS_QUESTION.format(stays=left)
+    return asked if len(asked) <= QUESTION_CHARS else STAYS_BOTH
+
+
+def page_row(row, exact, asks=None):
     """One row as the page paints it: an AI's task, a question in place, a
-    page of the card, or the exact-sizes setup; with its group's name."""
+    page of the card, or the exact-sizes setup; with its group's name.
+    `asks` holds a row's question where the page words it anew."""
     out = {"id": row["id"], "text": row["row"], "ai": row["ai"], "kind": "task",
            "group": GROUPS[row["kind"]]}  # fmt: skip
     start = row.get("start", "")
@@ -358,7 +381,8 @@ def page_row(row, exact):
     if row["ai"]:
         return out
     if start == "confirm":
-        out.update(kind="confirm", question=row["question"], yes=row["yes"], no=CANCEL)
+        question = (asks or {}).get(row["id"], row["question"])
+        out.update(kind="confirm", question=question, yes=row["yes"], no=CANCEL)
     elif start.startswith("page:"):
         out.update(kind="page", page=start[5:])
     elif start == "setup":
@@ -375,6 +399,7 @@ def picks_page(apps):
     Remove an app completely: an app the join says one command removes
     (M93). A row has the id its task takes (`app:<id>`), the name and the
     size in the join's words. Nothing is worked out but the order."""
+    totals = isinstance(apps, dict) and apps.get("detail") == "totals"
     apps = (apps or {}).get("apps") if isinstance(apps, dict) else None
     apps = [a for a in apps or [] if isinstance(a, dict) and a.get("id")]
     out = {}
@@ -393,9 +418,10 @@ def picks_page(apps):
         rows = [{"key": f"app:{a['id']}", "name": plain(a.get("name") or a["id"]),
                  "action": pick_size(a, key, words) if sized else CHEVRON.strip()}
                 for a in fit]  # fmt: skip
+        empty = words.get("totals_text") if totals else ""
         out[row_id] = {"title": words["title"], "intro": words["intro"],
                        "rows": rows[: ROWS_PER_TAB - 3], "another": ANOTHER + CHEVRON,
-                       "empty_text": "" if rows else words["empty_text"]}  # fmt: skip
+                       "empty_text": "" if rows else empty or words["empty_text"]}  # fmt: skip
     return out
 
 
@@ -468,10 +494,14 @@ def restore_page(found):
 
 
 def page(doc, agent="", settings_page=None, unused=None, kept_keys=(), apps=None,
-         found=()):  # fmt: skip
-    """The Ask page: what qml/AskPage.qml paints, every string."""
+         found=(), saved=0):  # fmt: skip
+    """The Ask page: what qml/AskPage.qml paints, every string. `found` are
+    the backups in the Backups folder, `saved` how many files Worldpoint
+    saved in Documents: the copies Delete my history leaves (M191)."""
     name = ai_name(agent)
     rows = [r for r in doc["rows"] if r["shown"]]
+    asks = {r["id"]: delete_question(r["question"], len(found), saved)
+            for r in rows if r["id"] == DELETE}  # fmt: skip
     return {
         "schema": PAGE_SCHEMA,
         "header": YOUR_AI + name if name else NO_AI,
@@ -481,7 +511,7 @@ def page(doc, agent="", settings_page=None, unused=None, kept_keys=(), apps=None
                 "id": tab["id"],
                 "text": tab["text"],
                 "rows": [
-                    page_row(r, None)
+                    page_row(r, None, asks)
                     for r in sorted(rows, key=page_order)
                     if r["tab"] == tab["id"]
                 ],
@@ -517,6 +547,23 @@ def own_row(doc, row_id):
     return None
 
 
+# the page's own name, as the card's foot says it
+ASK = "Ask"
+
+
+def where(doc, row_id):
+    """Where on the card a row is, in the page's own words: "Ask ›
+    Worldpoint › Delete my history". None for a row the page does not
+    show. A sentence that tells someone how to do something is made from
+    this, never written out: two said a row was not switched on long after
+    it was (M267)."""
+    row = next((r for r in doc["rows"] if r["id"] == row_id and r["shown"]), None)
+    if row is None:
+        return None
+    tab = next(t["text"] for t in doc["tabs"] if t["id"] == row["tab"])
+    return f"{ASK} › {tab} › {row['row']}"
+
+
 def stored_unused():
     try:
         with open(unused_store.store_path(), encoding="utf-8") as f:
@@ -548,7 +595,7 @@ def main(argv=None):
         settings_page = settings.page(settings.schema(), settings.given(args.setting))
         kept = unused_store.read_kept() or []
         out = page(doc, args.agent, settings_page, stored_unused(), kept, stored_apps(),
-                   backup.backups())  # fmt: skip
+                   backup.backups(), len(copies.saved()))  # fmt: skip
         print(json.dumps(out, ensure_ascii=False))
     elif args.verb == "own":
         # a row Worldpoint does itself: `worldpoint do` asks before it acts

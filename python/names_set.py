@@ -6,9 +6,10 @@
     names_set.py hide KEY           fold it into Other
     names_set.py show KEY           stop hiding it
     names_set.py keys               every stored key with its label and total
-    names_set.py --planned          the change the last plan named
-                                    (names-plan.json, M110): the one form
-                                    a task's AI may run
+    names_set.py --planned VERB KEY [LABEL]
+                                    the change the last plan named, and no
+                                    other (names-plan.json, M110, M204):
+                                    the one form a task's AI may run
 
 names.json is the user's file ({"rename": {key: label}, "hide": [key],
 "ignore": [key]}). This writes it as AGENTS.md asks of anyone: a temp file in
@@ -22,6 +23,8 @@ state folder (M85): when, which key, what it was and what it is now. A
 change that was refused, or that changed nothing, leaves none.
 """
 
+import contextlib
+import fcntl
 import json
 import os
 import secrets
@@ -35,14 +38,33 @@ sys.dont_write_bytecode = True
 
 import disk_space as space
 import screen_time as clock
+import standins
 
 LABEL_CHARS = 60
 VERBS = ("rename", "reset", "hide", "show")
-# the plan's note of its change: what `--planned` makes, so the command a
-# task's AI runs carries no key or name of its own (M110)
+# the plan's note of its change: the one change `--planned` makes, so the
+# command a task's AI runs can name no other (M110, M204)
 PLANNED = "names-plan.json"
 # a plan older than this is not what the user said yes to today
 PLAN_KEEPS = 2 * 3600
+
+
+@contextlib.contextmanager
+def one_at_a_time(path):
+    """One change to names.json at a time (M215): a change reads the file,
+    changes its copy and writes it back, so of two started together one was
+    lost, and both said done. The next one waits, and reads only once it
+    has the turn. The turn is a lock on the folder that holds the file: it
+    needs no file of its own, and a lock on names.json itself would be on
+    the file a write has just replaced."""
+    folder = os.path.dirname(path)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    turn = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        fcntl.flock(turn, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(turn)
 
 
 def read_names(path):
@@ -155,11 +177,18 @@ def planned_change(now):
     return words if all(isinstance(w, str) for w in words) else None
 
 
-def run_planned(names, history):
-    """The planned change, once: the plan is used up once it was run."""
+def run_planned(named, names, history):
+    """The planned change, once: the plan is used up once it was run. The
+    command names the change, word for word as the plan printed it, and no
+    other is made (M204): what Claude Code's prompt shows is what changes,
+    also after a plan made again."""
     words = planned_change(int(time.time()))
     if words is None:
         print("names: no change is planned now: ask for it again", file=sys.stderr)
+        return 2
+    if named != words:
+        print("names: that is not the change the plan named: nothing was changed; ask for it again",
+              file=sys.stderr)  # fmt: skip
         return 2
     code = main(words, names, history)
     if code == 0:
@@ -176,17 +205,20 @@ def main(argv=None, names=None, history=None):
         doc, _ = read_names(names)
         rename = (doc or {}).get("rename", {})
         totals = stored_keys(history)
-        print(json.dumps({"schema": 1, "keys": [
-            {"key": k, "label": rename.get(k, ""), "hidden": k in (doc or {}).get("hide", []),
-             "ms": ms, "text": clock.fmt(ms)}
-            for k, ms in sorted(totals.items(), key=lambda p: (-p[1], p[0]))]},
-            ensure_ascii=False))  # fmt: skip
+        keys = [{"key": k, "label": rename.get(k, ""), "hidden": k in (doc or {}).get("hide", []),
+                 "ms": ms, "text": clock.fmt(ms)}
+                for k, ms in sorted(totals.items(), key=lambda p: (-p[1], p[0]))]  # fmt: skip
+        # a key or a label can hold a character nobody can see (M190)
+        print(clock.json_line({"schema": 1, "keys": keys}))
         return 0
-    if argv == ["--planned"]:
-        return run_planned(names, history)
+    # every other verb writes names.json and a line beside the state (M282)
+    if standins.refuses("change names.json", os.path.dirname(names), space.state_dir()):
+        return 3
+    if argv[:1] == ["--planned"]:
+        return run_planned(argv[1:], names, history)
     verb = argv[0] if argv else ""
     if verb not in VERBS or len(argv) != (3 if verb == "rename" else 2):
-        print("usage: worldpoint names rename KEY LABEL | reset KEY | hide KEY | show KEY | keys | --planned",
+        print("usage: worldpoint names rename KEY LABEL | reset KEY | hide KEY | show KEY | keys | --planned ...",
               file=sys.stderr)  # fmt: skip
         return 2
     key, label = argv[1], argv[2] if verb == "rename" else ""
@@ -198,18 +230,20 @@ def main(argv=None, names=None, history=None):
     if key not in stored_keys(history):
         print(f"names: no recorded app has the key {key!r}; see: worldpoint names keys", file=sys.stderr)  # fmt: skip
         return 2
-    doc, why = read_names(names)
-    if doc is None:
-        print(f"names: {why}", file=sys.stderr)
-        return 1
-    new = changed(doc, verb, key, label.strip())
-    if new == doc:
-        print("Nothing to change: it is already so.")
-        return 0
-    write(names, new)
-    receipt(verb, key, shown_as(doc, key), shown_as(new, key))
-    print({"rename": f"{key} is now shown as {label.strip()}.", "reset": f"{key} has its own name again.",
-           "hide": f"{key} is now folded into Other.", "show": f"{key} is shown again."}[verb])  # fmt: skip
+    with one_at_a_time(names):
+        doc, why = read_names(names)
+        if doc is None:
+            print(f"names: {why}", file=sys.stderr)
+            return 1
+        new = changed(doc, verb, key, label.strip())
+        if new == doc:
+            print("Nothing to change: it is already so.")
+            return 0
+        write(names, new)
+        receipt(verb, key, shown_as(doc, key), shown_as(new, key))
+    said, name = clock.seen(key), clock.seen(label.strip())
+    print({"rename": f"{said} is now shown as {name}.", "reset": f"{said} has its own name again.",
+           "hide": f"{said} is now folded into Other.", "show": f"{said} is shown again."}[verb])  # fmt: skip
     return 0
 
 

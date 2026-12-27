@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
+import "../js/SpaceModel.js" as SpaceModel
 
 // One app, both halves (the bridge, M58): its time, its size and folders, and
 // what can be done about it. Opened from any app's name: a Day, Week, Month or
@@ -84,7 +85,7 @@ Item {
                         id: line
                         required property var modelData
                         readonly property bool hasSub: line.modelData.sub !== undefined && line.modelData.sub !== ""
-                        readonly property bool opens: page.disktree && line.hasSub && line.modelData.open !== undefined && line.modelData.open.length > 0
+                        readonly property bool opens: page.disktree && line.hasSub && SpaceModel.opensDisktree(line.modelData.open)
                         width: part.width
                         height: page.rowHeight + (line.hasSub ? Math.ceil(controlMetrics.height) : 0)
 

@@ -34,7 +34,10 @@ STALE_MINUTES = 60
 STALE_MOVE = GIB
 METHOD = (
     "Theil–Sen (median of pairwise slopes) over the samples since the last jump "
-    "of more than 5 GiB, within 14 days; range = 10th–90th percentile slopes"
+    "of more than 5 GiB, within 14 days; range = 10th–90th percentile slopes. "
+    "Jumps that keep coming (7 in 10 sample pairs of the last 28 days have a "
+    "fall between them) are taken out of those 14 days instead, and their own "
+    "median slope is added to the slope and its range"
 )
 MEASURE_FIRST = [categories.SNAPPER_LIST, ["sudo", "btrfs", "filesystem", "usage", "/"]]
 MEASURE_SNAPSHOTS = categories.SNAPSHOT_COMPSIZE
@@ -187,12 +190,14 @@ def build(
     expected=None,
     path=None,
     health=None,
+    avail_now=None,
 ):
     """The report document, exact bytes throughout. `history` is
     cleanups.parse()'s (entries, skipped); `layout` is candidates()';
     `expected` is expected.json's by_t (D111); `path` where the report is
     written, for its refresh command (D112); `health` {readonly, boot} what
-    statvfs says of / and /home and of /boot (D102, D103)."""
+    statvfs says of / and /home and of /boot (D102, D103); `avail_now`
+    free space read as the report is made, or None (M255)."""
     avail = latest["avail"] if latest else None
     gate = levels.BLOCKED_ENTER
     doc = {
@@ -206,6 +211,11 @@ def build(
             "avail_text": units.reading(avail, floor=True) if latest else None,
             "size": latest["size"] if latest else None,
             "sampled_at": latest["t"] if latest else None,
+            # what is free as this report is made (M255): the sample above
+            # is up to 15 minutes old, and a question about now ("will this
+            # fit") goes by this. None with no sample: a reading alone is
+            # no measurement the rest of the report could go by.
+            "avail_now": avail_now if latest else None,
             "fake": bool(latest and latest.get("fake")),
         },
         "level": level_id,
@@ -247,13 +257,34 @@ def build(
     return totals_only(doc, home) if doc["detail"] == "totals" else doc
 
 
-# every category id: the only words of an agent's cleanups.jsonl line a
-# totals-only report repeats as they are
+# every category id: with "apps" (FILED) the only words of an agent's
+# cleanups.jsonl line a totals-only report repeats as they are
 IDS = frozenset(cid for cid, _ in categories.LABELS)
+# a waiting row whose items do not say which apps (a scan from before D134)
+WAITING_UNCOUNTED = "close the running apps first"
+# ... and one that says how many, in Worldpoint's own words
+# (devcaches.waiting_count)
+WAITING_COUNTED = re.compile(r"close \d+ apps? first")
+# what Worldpoint's own receipt files a cleanup under: a row's id, or "apps"
+# for an app removed
+FILED = IDS | {"apps"}
 
 
 def path_like(arg):
     return isinstance(arg, str) and arg.startswith(("/", "~"))
+
+
+def unnamed_waiting(c):
+    """A row that waits for running apps says how many, never which (M199):
+    its words were made of their folders' names ("close Signal and Obsidian
+    first", D134). Counted from the row's own items, before they go."""
+    if not c.get("waiting"):
+        return
+    n = len({i.get("name") for i in c["items"] if i.get("waiting")})
+    said = devcaches.waiting_count(n) if n else WAITING_UNCOUNTED
+    if c.get("qualifier") == c["waiting"]:
+        c["qualifier"] = said
+    c["waiting"] = said
 
 
 def totals_only(doc, home):
@@ -272,6 +303,7 @@ def totals_only(doc, home):
                 (path_like(a) and a not in folders) or a in names for a in argv
             )
 
+        unnamed_waiting(c)
         kept = [i for i in c["items"] if i.get("path") in folders and not i.get("name")]
         c["left_out"] = len(c["items"]) - len(kept)
         c["items"], c["each"], c["measure_paths"] = kept, [], []
@@ -290,7 +322,7 @@ def totals_only(doc, home):
                 for a in c["commands"]["dry_run"] + c["commands"]["real"]}  # fmt: skip
     for e in doc["cleanups"]["entries"]:
         e["paths_left_out"], e["paths"] = len(e["paths"]), []
-        e["categories"] = [c for c in e["categories"] if c in IDS]
+        e["categories"] = [c for c in e["categories"] if c in FILED]
         kept = [c for c in e["commands"] if c in official]
         e["commands_left_out"] = len(e["commands"]) - len(kept)
         e["commands"] = kept
@@ -360,20 +392,21 @@ def forecast_fields(lane):
         "days",
         "days_soonest",
         "days_latest",
+        "step_per_day",
+        "falls_left_out",
     )
     out = {k: lane.get(k) for k in keys}
     out["jumps"] = [{"t": t, "delta": d} for t, d in lane.get("jumps", [])]
     return out
 
 
-# a stand-in the reader fills in ("<its absolute path>"), never shell-quoted
-PLACEHOLDER = re.compile(r"<[^<>`]+>")
-
-
-def cmd(argv):
-    """A command as one code span, built from the true path, shell-quoted (a
-    backtick in a name never ends the span, D114)."""
-    words = [a if PLACEHOLDER.fullmatch(a) else shlex.quote(a) for a in argv]
+def cmd(argv, stand_in=None):
+    """A command as one code span, built from the true path, every word
+    shell-quoted (a backtick in a name never ends the span, D114). The one
+    word left bare is the stand-in the reader fills in, and only where the
+    caller names it (M208): a toolchain or a folder named in that form is
+    a name, and a shell given it bare would run its middle."""
+    words = [a if a == stand_in else shlex.quote(a) for a in argv]
     return code(" ".join(words))
 
 
@@ -526,6 +559,12 @@ def forecast_md(doc):
             f"- Slope: {units.gib(round(f['per_day']))} a day "
             f"(range {units.gib(round(f['per_day_low']))} to {units.gib(round(f['per_day_high']))})"
         )
+    if f.get("step_per_day"):
+        lines.append(
+            f"- Of that, jumps that keep coming: {units.gib(round(f['step_per_day']))} a day"
+        )
+    if f.get("falls_left_out"):
+        lines.append("- Left out of the slope: the falls among the jumps below")
     if f["days"] is not None:
         latest = "never" if f["days_latest"] is None else f"{f['days_latest']:.1f}"
         lines.append(
@@ -593,6 +632,42 @@ def candidates_md(doc):
     return lines
 
 
+def waiting_md(c):
+    """What a waiting row asks for, each running app's name as data (M235).
+    A name is its folder's under ~/.config, so whoever made the folder
+    chose it: the report says it as it says any name, never as its own
+    words. A row that names no app (totals only, M199; a scan from before
+    D134) says how many, and never words a stored scan made of a name."""
+    apps = [i["name"] for i in c["items"] if i.get("waiting") and i.get("name")]
+    if apps:
+        return devcaches.waiting_text(list(dict.fromkeys(apps)), said=name)
+    counted = isinstance(c["waiting"], str) and WAITING_COUNTED.fullmatch(c["waiting"])
+    return c["waiting"] if counted else WAITING_UNCOUNTED
+
+
+def note_md(c):
+    """A row's note. It is Worldpoint's own sentence, except where a scanner
+    failed (its note is the error's text, which can carry a path) or the
+    row says a tool wrote it: that is data (M235)."""
+    outside = c["state"] == "error" or c.get("note_from") == "tool"
+    return code(c["note"]) if outside else c["note"]
+
+
+def filed(word):
+    """A word a cleanups.jsonl line files itself under: Worldpoint's own
+    as it is, any other as data (M235). Whoever wrote the line chose it,
+    and it stands in a heading."""
+    return word if word in FILED else name(word)
+
+
+def history_head(e):
+    """A cleanup's heading: when, and what its line files itself under. A
+    line with no word (an agent's own, left out under totals only) has
+    its time alone, never a dot with nothing after it."""
+    words = ", ".join(map(filed, e["categories"]))
+    return f"### {e['t_text']} · {words}" if words else f"### {e['t_text']}"
+
+
 def category_md(c):
     head = f"#### {c['label']}"
     # the id cleanups.jsonl's "categories" takes (D86)
@@ -607,15 +682,17 @@ def category_md(c):
     if c["undo"]:
         lines.append(f"- Undo: {c['undo']}")
     if c["qualifier"] and not c.get("reported"):
-        lines.append(f"- {c['qualifier']}")
+        # a waiting row's qualifier is its waiting words, names and all
+        waits = c.get("waiting") and c["qualifier"] == c["waiting"]
+        lines.append(f"- {waiting_md(c) if waits else c['qualifier']}")
     if c.get("waiting"):
         # measured and counted, but moved only once the app is closed (D134)
         lines.append(
-            f"- Wait: ask the user to {c['waiting']}, and run none of this row's "
+            f"- Wait: ask the user to {waiting_md(c)}, and run none of this row's "
             "commands until they say it is closed"
         )
     if c["note"]:
-        lines.append(f"- Note: {c['note']}")
+        lines.append(f"- Note: {note_md(c)}")
     # every folder when each has its own command (D107), else the first 20
     shown = c["items"] if c["commands"].get("pattern") else c["items"][:20]
     for item in shown:
@@ -651,7 +728,7 @@ def category_md(c):
         )
     if c["commands"].get("pattern"):
         lines.append(
-            f"- Real, any other listed folder: {cmd(c['commands']['pattern'])} "
+            f"- Real, any other listed folder: {cmd(c['commands']['pattern'], categories.STAND_IN)} "
             "(each folder above names its own command)"
         )
     return [*lines, ""]
@@ -667,13 +744,17 @@ def item_md(item):
     if not item.get("path"):
         return name(item.get("name") or "")
     text = name(item["path"])
+    if item.get("holds_mount"):
+        # the Trash would take the disk mounted in it along (M209)
+        return f"{text} (holds a mounted disk, not offered)"
     if item.get("unusual"):
         # its true name holds characters a command could not carry (D114)
         return f"{text} (unusual name, not offered)"
     if item.get("waiting"):
         # an Electron app that is running: measured, but its caches wait for
         # it to close (D129, D134)
-        return (f"{text} ({item.get('name') or 'the app'} is running: wait until "
+        app = name(item["name"]) if item.get("name") else "the app"
+        return (f"{text} ({app} is running: wait until "
                 f"the user has closed it; real: {cmd(item['real'])})")  # fmt: skip
     if item.get("subvolume") is not None:
         held = (
@@ -715,8 +796,9 @@ HISTORY_SHOWN = 10
 
 def code(text):
     """`text` as one inline code span, whatever backticks or newlines the
-    agent wrote into it."""
+    agent wrote into it; a character nobody can see as its escape (M190)."""
     text = text.replace("\n", " ⏎ ")
+    text = "".join(names.escape(ch) if names.odd(ch) else ch for ch in text)
     fence = "`"
     while fence in text:
         fence += "`"
@@ -739,7 +821,7 @@ def history_md(doc):
     if not h["entries"]:
         lines += ["No cleanups logged yet.", ""]
     for e in h["entries"][:HISTORY_SHOWN]:
-        lines += [f"### {e['t_text']} · {', '.join(e['categories'])}", ""]
+        lines += [history_head(e), ""]
         # a nonzero amount never reads "0.0 GiB" (D86): its sign is in the bytes
         freed_text = (
             units.SMALL
@@ -944,6 +1026,7 @@ def rules_md(doc):
             "and prints the card):"
         ),
         "",
-        *[f"- {cmd(a)}" for a in s["refresh"]],
+        # the report's own path, where it was given none: its stand-in (M208)
+        *[f"- {cmd(a, THIS_REPORT)}" for a in s["refresh"]],
     ]
     return [*lines, ""]

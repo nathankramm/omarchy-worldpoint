@@ -111,7 +111,9 @@ def time_of(engine, app, days, today):
 
 def figures(engine, keys, days, today):
     """The time of these stored keys together: this week, the window, the last
-    day any of them was open."""
+    day any of them was seen. Seen is time in front, or a place in that
+    day's ledger (open or at work with no minute in front, M184): the same
+    keys unused_apps.py judges use by, so the page and the list agree."""
     monday = week_start(today).isoformat()
     first = (today - datetime.timedelta(days=WINDOW_DAYS - 1)).isoformat()
     now = today.isoformat()
@@ -121,7 +123,7 @@ def figures(engine, keys, days, today):
         if day > now:
             continue
         ms = sum(engine.as_ms(rec["apps"].get(k)) for k in keys)
-        if ms <= 0:
+        if ms <= 0 and not set(keys) & set(engine.ledger_view.ran_keys(rec)):
             continue
         last = max(last, day)
         if day >= first:

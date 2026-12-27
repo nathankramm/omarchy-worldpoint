@@ -68,9 +68,10 @@ omarchy restart shell
 ```
 
 Restart the shell after every update. Without it the bar shows the new
-card over the old recorder until the next login. A restart loses no
-minute: the recorder hands what it holds to the next one. Back up first
-if you like: **Ask › Worldpoint › Back up my history**.
+card over the old recorder until the next login. The recorder hands what
+it holds to the next one, so a restart loses no minute but in the two
+rare cases named under What counts. Back up first if you like: **Ask ›
+Worldpoint › Back up my history**.
 
 What an update keeps depends on where you come from:
 
@@ -81,6 +82,11 @@ What an update keeps depends on where you come from:
   Worldpoint's folder and is never shown again; the first day reads
   "ledger from" and the time of the update. Your disk history, names and
   settings stay.
+
+**Updating to 1.0.3 with exact sizes set up.** The small helper that
+measures them changed, so the Space page says "Exact sizes need an update"
+once. Choose **Update** there and give your password; exact sizes pause
+until then, and free space, the levels and the trend go on as before.
 
 ## Uninstall
 
@@ -97,8 +103,17 @@ What an update keeps depends on where you come from:
 
 Removed the plugin first? Remove the helper and its rule with
 `sudo rm /etc/sudoers.d/worldpoint-measure /usr/local/libexec/worldpoint-measure`.
-`compsize` stays installed; `sudo pacman -Rs compsize` if nothing else uses it.
-Reports you saved stay in `~/Documents` (`worldpoint-*.md`).
+
+Set up asked pacman for `compsize` and `btrfs-progs`, and installed only
+the ones that were missing. Both stay installed.
+`sudo pacman -Rs compsize` if nothing else uses it; leave `btrfs-progs`
+unless you know nothing else needs it: `pacman -Qi btrfs-progs` lists,
+under "Required By", the packages on your computer that do.
+
+What you saved yourself stays where you saved it: reports and spreadsheets
+in `~/Documents` (`worldpoint-*.md`, `worldpoint-*.csv`) and backups in
+`~/Backups` (`worldpoint-backup-*.tar.gz`). Each holds figures from your
+history, a backup all of it: delete them too if you want nothing left.
 
 ## The name
 
@@ -144,16 +159,16 @@ big figure is **Active**: the minutes you were at the laptop, using it or
 watching and listening to something on it. What the laptop did on its own,
 an agent working or a program keeping it busy, is kept in the Ledger and
 never added to it. A focused terminal counts as the command running inside it
-(`claude`, not `foot`); Chromium web apps count by host; a Steam game by its
-title.
+(`claude`, not `foot`); Chromium web apps count by host; a game from your
+Steam library by its name.
 
 #### What counts
 
 Each minute your laptop is awake goes to exactly one thing. If you used the
-keyboard, mouse or touchpad in the last 5 minutes, it goes to the app on
-screen. If not, to what was playing audio or video. Those two are Active.
-If nothing was playing, to an agent that was working, or else to the program
-keeping the laptop busy: the laptop on its own, kept in the Ledger.
+keyboard, mouse or touchpad, pauses under 5 minutes included, it goes to the
+app on screen. If not, to what was playing audio or video. Those two are
+Active. If nothing was playing, to an agent that was working, or else to the
+program keeping the laptop busy: the laptop on its own, kept in the Ledger.
 Otherwise it is Idle.
 
 The rule is the same for everyone, with two fixed numbers: the 5 minutes, and
@@ -170,13 +185,13 @@ Month and Year page), under one of these:
 
 | Line | What the minute went to |
 | --- | --- |
-| **Active**, by you | you used the keyboard, mouse or touchpad in the last 5 minutes; the app in front gets it |
+| **Active**, by you | you used the keyboard, mouse or touchpad in the minute, or it falls in a pause of under 5 minutes between two uses; the app in front gets it |
 | **Active**, playing | nobody typing, but audio or video was playing (a film or music alike); the player gets it |
 | **On its own**, agents | nobody typing, nothing playing, and an AI agent was working (see below); the agent gets it |
 | **On its own**, busy | none of those, and a program was keeping the laptop busy; the program gets it, by where it came from (an app's window, an agent, a terminal, or System) |
 | **Idle** | the laptop was awake and nothing of the above happened |
 | **Paused** | you paused screen time (Ask › Pause my screen time); nothing else about the minute is kept |
-| **Not recorded** | the laptop was awake but Worldpoint was not running |
+| **Not recorded** | the laptop was awake but Worldpoint was not running, or could not see the minute; also the last minutes before a shutdown, when nobody can tell |
 | **Asleep or off** | suspended or shut down |
 
 Only Active is the card's: the big figure, the hour chart, the apps' rows,
@@ -194,7 +209,7 @@ Open windows are recorded from 0.9.7 on: a day before it has none, and the
 Ledger says from when they were recorded rather than make any up. A
 program with no window appears only when it did something (worked, played
 or kept the laptop busy). A Steam game is open whenever it has a window,
-named as it is in front (its title from Steam's own files) from 0.9.8 on.
+named as it is in front (its name from Steam's own files) from 0.9.8 on.
 Worldpoint never sees what is inside an app, only that its window was open;
 asleep or off, nothing is open.
 
@@ -210,19 +225,52 @@ What the rule cannot see, and so reads Idle:
 - a long build or download you watch without touching anything, if it uses
   less than the busy line;
 - one page read for more than 5 minutes without scrolling;
+- the minutes after your last touch: a minute is yours up to the last key
+  press or pointer move, never for the 5 minutes after it;
+- the last minutes before the laptop goes to sleep, and the minute it wakes
+  in: when the lid closes, Worldpoint knows only that you were there at
+  some point in the 5 minutes before, so up to 4 of them read Idle each
+  time;
 - listening with a screen reader, or playing an instrument into the laptop;
 - an audio-only call that uses little processor time;
 - mpv without its MPRIS plugin (it does not say it is playing);
 - an agent's waiting at its prompt.
 
 When the shell is asked to stop and starts again (an update, a restart),
-nothing is lost: it hands what it holds to the next one. When the shell is
-killed or crashes, or the laptop loses power, the minutes Worldpoint had
-seen but not yet written read Not recorded: up to the last 20 minutes,
-since it writes what it has settled at least every 15 minutes and a minute
-settles 5 minutes after it ends. They are never guessed. A shutdown or a
-reboot ends the shell the same way: the minutes up to the last write read
-Not recorded, and only the time the laptop was down reads asleep or off.
+nothing is lost: it hands what it holds to the next one. Two rare
+exceptions read Not recorded: a minute Worldpoint failed to look at just
+before the stop, and a minute the stop cut off in the half second before
+its look. When the shell is killed or crashes, or the laptop loses power,
+the minutes Worldpoint had seen but not yet written read Not recorded: up
+to the last 20 minutes, since it writes what it has settled at least every
+15 minutes and a minute settles 5 minutes after it ends. They are never
+guessed. A shutdown or a reboot ends the shell the same way, and then
+Worldpoint cannot tell when the laptop went down, only when it last wrote.
+The minutes up to that write read Not recorded, and so do the 15 after it,
+which it may still have been running; only what lies beyond reads asleep
+or off. So a minute you were at the laptop never reads asleep, and up to
+15 minutes it was already off can read Not recorded.
+
+When the clock is set ahead (a hardware clock that was behind, a dead
+clock battery), the minutes it skipped read asleep or off: no laptop was
+awake in them. When the clock reads earlier than minutes Worldpoint has
+already recorded, it waits for the clock to reach them and records
+nothing meanwhile. The card says "The clock was set back: recording
+starts again at 10:15.", with the day when that is not today. A clock
+that ran ahead and one that is behind for a moment (a date typed wrong, a
+start before the network has set the clock) look the same, so no minute
+Worldpoint saw is taken back on one reading of the clock. Two things are
+taken back, and only once the clock has read behind three minutes in a
+row. One is minutes nobody saw, written for a time that has not come.
+The other is everything written after the clock was set ahead, when the
+clock is back where it stood before: that the laptop's own running time
+proves (a date set ahead by mistake and put right). Then Worldpoint
+records from the present minute on. The minutes it was running but
+cannot place read Not recorded, and a day's file that loses minutes this
+way is kept as it was beside the new one, never deleted. A laptop that
+starts with its hardware clock ahead, and records a minute before the
+network corrects it, waits that long: nothing tells it which clock was
+wrong. Until 1.0.3 a clock set back stopped all recording without a word.
 
 Days recorded before 0.9.8 counted an agent's and a busy program's minutes
 as Active too. Every minute kept its label, so the first start after the
@@ -248,13 +296,13 @@ in the same places Omarchy's own agents panel looks:
 | --- | --- |
 | Claude Code | `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects` |
 | Codex (the CLI, its IDE extension and the desktop app) | `$CODEX_HOME/sessions` and `archived_sessions`, else `~/.codex/…` |
-| OpenCode | its database and the database's `-wal` file: `$OPENCODE_DB`, else `~/.local/share/opencode/opencode.db` |
+| OpenCode | its database and the database's `-wal` file: `$OPENCODE_DB`, else `opencode.db` or `opencode-v2.db` in `~/.local/share/opencode/` |
 | Pi | `$PI_CODING_AGENT_DIR/sessions` or `$PI_CODING_AGENT_SESSION_DIR`, else `~/.pi/agent/sessions` |
 | Oh My Pi | `~/.omp/agent/sessions` |
 | Gemini CLI | `~/.gemini/tmp` |
 | Kimchi | `$KIMCHI_CODING_AGENT_DIR/sessions`, else `~/.config/kimchi/harness/sessions` |
 | DeepSeek Harness | `$DSH_HOME/sessions`, else `~/.dsh/sessions` |
-| MiniMax Code | `$MINIMAX_DATA_DIR/v2/sessions`, else `~/.minimax/v2/sessions` |
+| MiniMax Code (also run as `mcode` or `mavis`) | `$MINIMAX_DATA_DIR/v2/sessions` or `$MAVIS_DATA_DIR/v2/sessions`, else `~/.minimax/v2/sessions` |
 
 While an agent runs, Worldpoint reads that one variable from the agent's own
 environment, so a store moved in `.bashrc` is still found. Anything else that
@@ -294,7 +342,12 @@ the key on the row already shown under that name.
 
 Free space on `/`, measured exactly the way `omarchy update` gates on it: a
 sample every 15 minutes, a two-week forecast, and levels at Watch 50, Low 30
-and Critical 15 GiB (Low clears above 35, Critical above 20). Cleanup lists
+and Critical 15 GiB (Low clears above 35, Critical above 20). Blocked
+shows only while free space is under the 10 GiB an update needs. A change of
+more than 5 GiB at once is a big change: one download or one cleanup is
+left out of the forecast, and big changes that keep coming (a 20 GiB
+download every week) are part of it. The Trend page says which beside the
+rate. Cleanup lists
 what is safe to clean and says whether cleaning frees space now or only after
 Omarchy's snapshots rotate. The plugin never deletes anything: your AI does
 the cleaning, and only what you approve. **Free up space** gives it a plan
@@ -304,7 +357,8 @@ report.
 After a cleanup, the rows it changed read "measuring again" until they are
 measured again: nothing is offered a second time at the size it had before.
 When free space rises by 1 GiB or more without Worldpoint (you emptied the
-Trash yourself, say), a scan follows in the background. While
+Trash yourself, say), a scan follows in the background, an hour or more
+after the last one. While
 Disktree is installed, the folders
 under each row of Usage are links: one click opens Disktree on that folder.
 
@@ -330,9 +384,16 @@ whichever is later. The page lists each with its reason ("Never opened") and
 its size, with a **Keep** button (a kept app never comes back). "Remove apps I don't use ›" goes through them with
 your AI, one app at a time, and only after your yes. It judges launchers
 only, and only where screen time could have seen them: a command-line tool,
-a service, a terminal program or an agent is never called unused. The list is
-cautious on purpose: an app you opened even once since Worldpoint began
-counting is never on it.
+a terminal program or an agent is never called unused. A program with a
+launcher that never shows a window (a tray applet, a service's own
+launcher) can be listed, since screen time never sees it: **Keep** takes it
+off for good. The list is
+cautious on purpose: an app Worldpoint saw open or at work even once since it
+began counting, in front or not, is never on it. An app's window does not
+always carry the name its launcher gives: when a recorded window's name only
+begins like the app's, Worldpoint cannot tell and leaves the app off the
+list. A window named in some other way altogether it cannot know for the
+app's: if such an app is ever listed, **Keep** takes it off for good.
 
 ## Settings
 
@@ -350,7 +411,16 @@ The widget's settings (Omarchy's bar settings for this widget):
   The level's word stays either way.
 - **Report for your AI: totals only**: off by default. When on, the report keeps
   each category's total and its official commands, and names no folder or
-  file inside the categories: meant for an agent that runs in the cloud.
+  file inside the categories: meant for an agent that runs in the cloud. It
+  holds from the moment it is on: the report's list of cache folders by
+  app is left out, and a row that waits for apps to close says how many,
+  not which. It is not only the report: while it is on, Worldpoint names
+  no file and no cache folder for a cleanup either. Clean up my Downloads
+  and Clear an app's cache say so and plan nothing, Free up space leaves
+  the cache folders out of its list, and Remove an app completely leaves
+  the app's cache folders where they are. Bring back something I removed
+  names nothing that is in the Trash or went there, and says so: an app
+  it can install again is still offered.
 
 ## A page per app
 
@@ -377,8 +447,9 @@ Worldpoint opens an AI itself only in a mode that AI enforces:
   nothing. For a job it opens in its mode that asks before every command.
   After your yes to the job's one question, Claude Code still asks you
   itself before each command that moves, removes or changes anything of
-  yours. Only reading the figures, a listing and Worldpoint's own record
-  of the cleanup need no second yes.
+  yours. Only reading the figures, making a plan or waiting for one still
+  being worked out, asking Worldpoint whether something fits, a listing,
+  and Worldpoint's own record of the cleanup need no second yes.
 - **Grok** opens in its mode that asks first.
 - **Any other AI is not opened.** Worldpoint writes the figures as always,
   puts the prompt on the clipboard and says "Prompt copied — paste it into
@@ -399,7 +470,9 @@ Four of the rows are also one click away where their data is:
   and what happens. It asks once, with the four biggest; the smaller ones
   are there when you ask for them. You tick what should go; nothing
   ticked, nothing cleaned. Ticking Empty the Trash also empties what the
-  list moves there. The exact commands are shown when you ask for them.
+  list moves there, and the Trash of every other drive that is plugged
+  in: the line names each. The exact commands are shown when you ask for
+  them.
 - **Remove apps I don't use** (also on Unused apps): one app at a time, each
   only after your yes to that app.
 
@@ -429,7 +502,9 @@ The Screen time tab has eleven more for your AI:
   there, marked "worth a look".
 - **How much did my agents work?** A day, week, month or year: each agent's
   worked time and the busy time of the programs it started, while nobody
-  was using the laptop. None of it is in your Active time.
+  was using the laptop. None of it is in your Active time, and no minute is
+  counted twice: one you were at the laptop is yours even while an agent
+  worked, and one two agents shared goes to the one that worked last.
 - **Rename or hide an app.** One command, shown first, run after your yes;
   nothing recorded changes.
 
@@ -444,8 +519,9 @@ The Disk tab has eleven more:
 - **When will I run out of space?** How fast free space is falling and when
   it reaches the Critical line, as Worldpoint forecasts it.
 - **Will something fit on my disk?** A size you name against what is free,
-  keeping the 10 GiB Omarchy's updates need. It gives the room in GB and
-  in GiB, so a size from a box or a download page can be compared as it is.
+  keeping the 10 GiB Omarchy's updates need. It answers in one sentence and
+  in GB, the unit a box or a download page gives, so the size can be
+  compared as it is.
 - **Why did Worldpoint warn me?** The warning showing now, the line that
   was crossed and what Worldpoint suggests.
 - **Why didn't deleting free up space?** What is waiting in the Trash, what
@@ -453,13 +529,20 @@ The Disk tab has eleven more:
 - **What have I cleaned up?** Every recorded cleanup: when, what, and what
   it freed against what was expected.
 - **Empty the trash.** What is in it and the one command, run after your
-  yes. Emptying is final.
+  yes. Emptying is final. The command empties the Trash of every other
+  drive that is plugged in too: the question names each of them with what
+  its Trash holds. None of that is space on this disk, so the size said
+  and the record count the home Trash alone. A connected network drive is
+  said and not looked into.
 - **Clean up my Downloads.** The files not changed for 90 days, whatever
   their size, largest first, as one list to tick: the four biggest, the
   next ones when you ask, each with its own size on disk ("8.8 MiB"),
   measured for that file alone. What you tick goes to the Trash, and can
   come back until the Trash is emptied. A file inside a git project is
-  never offered.
+  never offered. Neither is one that arrived in the last 90 days with an
+  old date of its own (unpacked from an archive, copied or moved in, saved
+  with the date its server gave): its age is counted from the day it last
+  changed on this disk in any way.
 - **Bring back something I removed.** From the cleanups Worldpoint
   recorded: what is still in the Trash goes back where it was, after your
   yes; a removed app comes with the command to install it again, for you
@@ -507,12 +590,18 @@ Eight more rows Worldpoint does itself, with no AI, so they work for
 everyone. One that changes something turns into its question right in the
 row ("Save · Cancel"); nothing happens before your yes.
 
-- **Save my time as a spreadsheet**: one CSV file in Documents, a row a day
-  and a column an app, in minutes. The card says where it saved it.
+- **Save my time as a spreadsheet**: two CSV files in Documents.
+  `worldpoint-time-<date>.csv` has a row a day and a column an app, in
+  minutes; `worldpoint-ledger-<date>.csv` has a row for each stretch of
+  minutes that went to one thing, and is written once the Ledger has a
+  day. The card says where it saved them.
 - **Pause my screen time** (on the Worldpoint tab): asks once, then stops
   recording until you ask again; asked again, it records again. Paused
   minutes keep nothing but that they were paused, and the bar's card says
-  so while it lasts.
+  so while it lasts. A minute is paused when Pause was on in any part of
+  it. So is the first minute after a sleep, if Pause was on in the minute
+  before the lid closed: Worldpoint is handed both stretches as one, and
+  keeps neither.
 - **Never suggest removing an app**: the apps Worldpoint would suggest
   removing, each with "Never suggest"; and the ones you kept, each with
   "Suggest again".
@@ -528,11 +617,22 @@ row ("Save · Cancel"); nothing happens before your yes.
 - **Restore my history from a backup**: the backups in your Backups
   folder (where Back up my history puts them), newest first. Pick one and
   say yes: what Worldpoint holds now is kept beside it in a
-  `before-restore-…` folder, never deleted, and the backup takes its place.
-- **Delete my history**: asks once, then moves everything Worldpoint
-  recorded to the Trash (the Ledger, the history, `before-ledger/`, the disk
-  samples, every saved report), and keeps your names, protected folders and
-  kept apps. Empty the Trash to remove it for good.
+  `before-restore-…` folder, never deleted, and the backup's history takes
+  its place. What you set stays as it is now: your names, protected
+  folders and kept apps (the backup's come back only where you have
+  none), and Pause, which a backup never holds. The cleanup lists are not
+  brought back: the next scan works them out. A restore that cannot
+  finish puts everything back as it was.
+- **Delete my history**: asks once, then moves everything in Worldpoint's
+  own two folders to the Trash (the Ledger, the history, `before-ledger/`,
+  the disk samples, every report and figure written for your AI), and
+  keeps your names, protected folders and kept apps. Empty the Trash to
+  remove it for good. It does not reach the copies you made yourself: the
+  backups in your Backups folder, each a whole copy of the history, and
+  the reports and spreadsheets you saved in Documents. When there are any,
+  the question and the line after it count them ("2 backups, 3 saved files
+  stay"): they are yours to delete. If screen time is paused, it stays
+  paused: deleting never starts the recording again.
 
 Both change the files Worldpoint records into, so Worldpoint's own
 recorder runs them: it stops writing, does the one job, then starts again
@@ -560,10 +660,13 @@ To keep a folder or a file out of every cleanup offer, list its full path in
 ```
 
 Nothing at, inside or around a listed path is offered: a cleanup row that
-holds one is left out whole. If the file cannot be read (a typo, a path that
-does not start with `/`), nothing at all is offered for cleanup, the report
-says so, and the card says "Your protect list can't be read" until it is
-fixed.
+holds one is left out whole. A path is the folder it leads to, however it is
+written: links are followed, so a folder kept on another disk is protected
+under the path you list and under the one it really has, and `//`, `..` or a
+`/` at the end change nothing. If the file cannot be read (a typo, a path
+that does not start with `/`, the same key written twice), nothing at all is
+offered for cleanup, the report says so, and the card says "Your protect
+list can't be read" until it is fixed.
 
 ## Exact sizes
 
@@ -578,7 +681,9 @@ guess.
   read the true figures. Open the card and choose **Space**: it shows free
   space, its trend and Unused apps, which need no setup, and one optional
   line under them that opens **Set up**.
-  Set up opens Omarchy's password dialog and installs `compsize`, `btrfs-progs` and `python`, a small read-only
+  Set up opens Omarchy's password dialog and installs `compsize` and
+  `btrfs-progs` if they are missing (a package that is already installed is
+  never upgraded), a small read-only
   helper at `/usr/local/libexec/worldpoint-measure` and one sudo rule,
   `/etc/sudoers.d/worldpoint-measure`, for exactly that path with no
   arguments. The older Disk Space plugin's helper, if it is installed, keeps
@@ -599,15 +704,21 @@ Downloads, says what it takes: its own size on disk, measured for it alone
 ("takes 1.2 GiB", or "takes 41 MiB" under 1 GiB). The two differ when a
 snapshot or a copy shares the data. Nothing frees more than it takes: when
 the disk moved while a folder was measured and its figure came out above
-its size, Worldpoint shows "not measured" until the next scan, never a
-guess. What a cleanup really freed is what its receipt says afterwards.
+its size by more than the last place it is read to, Worldpoint shows "not
+measured" until the next scan, never a guess. A whole row is held the same
+way: to what its folders hold and the 0.05 GiB a figure on the card cannot
+show, and never to more than twice what they hold. What a cleanup really
+freed is what its receipt says afterwards.
 
 **Why Disktree shows different sizes.** Disktree adds up each file's size,
 so it often shows more than Worldpoint. Compression, copies that share space
 and snapshots mean deleting frees less than that: Worldpoint measures what
 deleting would really free. After Disktree removes something, the space it
 says was gained is the true figure. Worldpoint measures only the disk Omarchy
-runs from; for another drive, open Disktree and press `v` to choose it.
+runs from; for another drive, open Disktree and press `v` to choose it. A
+folder Worldpoint would otherwise offer for cleaning (Downloads, a cache,
+Docker's data) is not offered when it is kept on another drive: clearing it
+would free nothing on this one.
 
 ## Other login users
 
@@ -648,8 +759,10 @@ Everything stays on your machine. The history and the Ledger live in
 `~/.config/omarchy/worldpoint/` (`history.json`, `ledger/`, `archive/`, and
 `before-ledger/`: the time counted before 0.9.6, never read again) and
 the disk state in `~/.local/state/worldpoint/`, both readable by your account
-only; the report is written only when you ask. Delete my history moves the
-Ledger to the Trash with the rest.
+only; the report is written only when you ask, and what Worldpoint writes
+for your AI (a report, a question's figures) is removed at the next Ask a
+day or more later. Delete my history moves the Ledger to the Trash with
+the rest.
 
 The Ledger holds, for each stretch of minutes: what it went to, the apps in
 front and for how long, the apps with a window open (by app, as many
@@ -657,7 +770,12 @@ minutes as each was open), which players were playing, which agents worked,
 and the busiest programs by name with their processor time and bytes. It
 never holds window titles, what was playing, web addresses, file paths,
 command lines, what is in an agent's files, or a single key you pressed.
-While paused, it holds only that the minutes were paused.
+While paused, it holds only that the minutes were paused, from the moment
+it looks at them: no app, player or program it saw then waits anywhere to
+be written, and a shell that is restarted leaves none for the next one. An
+app is kept under its window's id or its program's name and nothing more;
+the one piece of a web address kept is the site's name of a web app, which
+its window id carries.
 
 To record that, Worldpoint looks at, each minute:
 
@@ -666,11 +784,13 @@ To record that, Worldpoint looks at, each minute:
 - whether the keyboard, mouse or touchpad was used in the last 5 minutes
   (the compositor's idle signal: not which keys, not where);
 - which media players say they are playing, by the player's name;
-- each of your own processes in `/proc`: its name, its parent, its
-  processor time, the bytes it read and wrote, its systemd unit, and its
+- every process in `/proc`, which any program on the computer can read:
+  its name, its parent, its processor time, its systemd unit, and its
   program's file name (from its command line: the program's, or for a
-  script, the script's file name, and nothing else); for a running agent,
-  the one variable that moves its store;
+  script, the script's file name, and nothing else); of your own
+  processes also the bytes read and written, and for a running agent of
+  yours the one variable that moves its store. A process of another
+  account on this computer counts under System, whatever it is called;
 - Hyprland's window list (each window's process and app id) and its
   version;
 - the modification times of the agent stores listed under Time, and
@@ -682,7 +802,17 @@ something else gives it the whole report, and Cleanup's Ask your AI the
 disk report. Either way that includes app and file names, under that AI's
 own terms.
 Names are data, never instructions: they are fenced and escaped, and the AI
-is told never to follow text found in them.
+is told never to follow text found in them. A character nobody can see in a
+name (a zero-width mark, a "tag" character with no shape at all, a
+variation selector, a filler) is written as its code wherever Worldpoint
+prints the name: in the report, in what your AI is handed, and in the
+commands `keys`, `log` and `report`. A file or folder so named is listed
+and never offered for cleaning. That includes a name with some emoji,
+with an icon from a font of your own (a Nerd Font glyph), with a
+character newer than the system's Python knows, or with Persian or other
+text that joins letters with a zero-width mark: those stay yours to
+remove by hand. A blank that takes room (a no-break space, a wide space)
+hides nothing and is left as it is.
 
 ## Bringing your history over
 
@@ -704,7 +834,17 @@ Running it twice adds nothing.
 ## Limitations
 
 - Exact sizes switch off while another login user exists (see above).
-- Unused apps can only judge apps whose window screen time could see.
+- Unused apps can only judge apps whose window screen time could see, under
+  a name its launcher gives or one that begins like it.
+- Programs run through Steam's compatibility layer from outside your Steam
+  library share one window id (`steam_app_` and a word) and are one row,
+  named by that id until you rename it: Worldpoint uses no window's title
+  to tell them apart. A build older than 1.0.3 did for such a window, and
+  a terminal program that wrote a line over its own name was stored under
+  that line. Rows stored that way stay in your history, your reports and
+  your backups. **Rename or hide an app** folds one into Other on the
+  card; the report for your AI still lists it, marked hidden. Only
+  **Delete my history** takes it out, with everything else.
 - "By you" needs Hyprland 0.50 or newer, where the idle signal sees input
   alone. On an older compositor the card says so, and a program keeping the
   screen awake would read as use.
@@ -720,9 +860,12 @@ Running it twice adds nothing.
   see) is not seen as an agent. Its work counts as busy when it is busy.
   Telling such an agent's work from its process alone was measured and
   left off: it was wrong too often.
-- A day recorded by a build older than 1.0 can have one minute with no
-  label. It is in no total, and **Is Worldpoint working?** names the day
-  while it is among the last seven recorded.
+- A day recorded by a build older than 1.0.3 can have a minute with no
+  label: one between two looks that came a little over a minute apart (the
+  laptop asleep for about a minute, a look that got no answer). It is in
+  no total, and **Is Worldpoint working?** names the day while it is among
+  the last seven recorded. From 1.0.3 on such a minute reads Asleep or off,
+  or Not recorded.
 - English only.
 
 ## How this was built

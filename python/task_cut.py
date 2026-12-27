@@ -42,7 +42,13 @@ that is not JSON passes through unchanged. It only reads stdin.
 """
 
 import json
+import os
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True
+
+import names as filenames
 
 # an AI's reader takes this much whole, with room to spare: the tests hold
 # every file under 48 KiB and 2,000 lines
@@ -78,7 +84,9 @@ ROWS = {
 }
 UNUSED_KEPT = ("schema", "state", "note", "as_of", "min_tracked", "candidates",
                "waiting_tracked", "kept")  # fmt: skip
-HEAD = ("schema", "state", "note", "as_of", "window_days")
+# `detail`: which report the folders were worked out under (M240): "totals"
+# lists none, and a task must not take that for "no app has a cache"
+HEAD = ("schema", "state", "note", "as_of", "window_days", "detail")
 DISK_HEAD = ("schema", "generated_text", "level", "detail")
 ROW_WORDS = ("id", "label", "state", "reading", "frees", "undo", "qualifier", "note")
 GROUPS = ("now", "after", "rollback", "sudo", "other")
@@ -86,7 +94,7 @@ GROUPS = ("now", "after", "rollback", "sudo", "other")
 
 def laid_out(doc):
     """The document as the file has it (python/lines.py)."""
-    return json.dumps(doc, indent=1, ensure_ascii=False)
+    return filenames.json_text(doc, indent=1)
 
 
 def first(rows, most):
@@ -366,7 +374,7 @@ def main(argv=None):
         doc = DISK[cut](doc, cut)
     else:
         doc = topic_cut(doc, topic)
-    print(json.dumps(hold(doc), ensure_ascii=False))
+    print(filenames.json_text(hold(doc)))
     return 0
 
 

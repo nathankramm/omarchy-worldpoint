@@ -15,7 +15,10 @@ with one `omarchy bar set`. Here is every check: a step stays inside the
 manifest's range, and the warning lines must still fall, Watch above Low
 above Critical above Omarchy's own 10 GiB line (levels.settings_valid, the
 Space engine's rule). A step that would break one is not offered, and `next`
-refuses it. It reads the manifest and writes nothing.
+refuses it. Lines already out of order (set so in Omarchy's own settings,
+which knows each range and not the order) are said to be, and every step
+that does not take them further out is offered: the way back (M232). It
+reads the manifest and writes nothing.
 """
 
 import json
@@ -40,6 +43,10 @@ ENGINE_KEYS = {"watchGiB": "watch", "lowGiB": "low", "criticalGiB": "critical",
 ON, OFF = "On", "Off"
 STEPS = ("minus", "plus", "toggle")
 LINES_NOTE = "Watch stays above Low, and Low above Critical."
+# lines out of order: the Space page's own warning, word for word
+# (notices.py; held equal by test)
+OUT_OF_ORDER = ("Level settings are out of order",
+                "Using the defaults (50 · 30 · 15 GiB) until Watch > Low > Critical.")  # fmt: skip
 
 
 def schema(manifest=MANIFEST):
@@ -83,9 +90,23 @@ def valid(current):
     return levels.settings_valid({ENGINE_KEYS[k]: v for k, v in current.items()})
 
 
+def out_of_order(current):
+    """How far the lines are from falling, in GiB: 0 when Watch is above Low
+    above Critical above Omarchy's own line."""
+    s = {ENGINE_KEYS[k]: v for k, v in current.items()}
+    gate = levels.BLOCKED_ENTER // levels.GIB
+    return (
+        max(0, s["low"] + 1 - s["watch"])
+        + max(0, s["critical"] + 1 - s["low"])
+        + max(0, gate + 1 - s["critical"])
+    )
+
+
 def stepped(entry, current, direction):
     """The value one step gives, or None when the step is not allowed: off
-    the manifest's range, or the lines would no longer fall."""
+    the manifest's range, or the lines would no longer fall. From lines
+    already out of order a step is allowed unless it takes them further
+    out (M232): a step is one GiB and the way back may be many."""
     key = entry["key"]
     if entry["type"] == "boolean":
         return (not current[key]) if direction == "toggle" else None
@@ -94,7 +115,13 @@ def stepped(entry, current, direction):
     new = current[key] + (entry["step"] if direction == "plus" else -entry["step"])
     if not entry["min"] <= new <= entry["max"]:
         return None
-    return new if valid({**current, key: new}) else None
+    after = {**current, key: new}
+    if valid(after):
+        return new
+    # Out of order still: allowed when it is no further out than before.
+    # From lines in order no such step is: one that breaks them takes them
+    # further out than not at all.
+    return new if out_of_order(after) <= out_of_order(current) else None
 
 
 def page(entries, texts):
@@ -115,8 +142,11 @@ def page(entries, texts):
                        minus="" if minus is None else json.dumps(minus),
                        plus="" if plus is None else json.dumps(plus))  # fmt: skip
         rows.append(row)
+    ok = valid(current)
+    title, text = ("", "") if ok else OUT_OF_ORDER
     return {"schema": SCHEMA, "title": TITLE, "rows": rows, "note": LINES_NOTE,
-            "state": "ok" if valid(current) else "invalid"}  # fmt: skip
+            "state": "ok" if ok else "invalid",
+            "warning_title": title, "warning_text": text}  # fmt: skip
 
 
 def main(argv=None, manifest=MANIFEST):

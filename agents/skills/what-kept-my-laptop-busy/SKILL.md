@@ -40,8 +40,9 @@ much of that nobody was at the laptop), `cpu_text`, `data_text` and
 `worth_a_look`; `rule_text`; `worth_a_look_text`; and `note`.
 
 For another period, the same command with its date after it prints it:
-`json busy week 2026-11-24`. These commands only print; they are the only
-ones this task runs.
+`json busy week 2026-11-24`. These commands only print. They are the only
+ones this task runs, and only for a period the files do not hold (rule 3
+of the shared rules).
 
 ## Its own rules
 

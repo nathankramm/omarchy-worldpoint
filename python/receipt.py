@@ -1,25 +1,35 @@
 #!/usr/bin/env python3
 """receipt.py: the one line a cleanup leaves, written by Worldpoint (M88).
 
-    receipt.py start TASK            the plan as JSON on stdin, for a task
-                                     that has one; none for the others
+    receipt.py start TASK [plan:MARK]
+                                     the plan as JSON on stdin, for a task
+                                     that has one; none for the others. MARK:
+                                     the plan in hand's (`plan_mark`, M206):
+                                     with --json a plan's start names it
     receipt.py done TASK [WHAT ...]  WHAT: which parts were run; `none`:
                                      nothing ran, so no line is written
     --json                           the answer as JSON, for a task's AI; a
                                      person gets the one plain sentence (M90)
 
 `start` reads free space and keeps it, with what the task may run and what
-each part should free, in receipt-open.json. `done` reads free space again
+each part should free, in receipt-open-<task>.json: one open receipt for
+each task (M206). `done` reads free space again
 and appends one whole line to cleanups.jsonl: the rows, the commands as the
 plan or the scan gave them, the paths, free space before and after and the
 figure expected. The user's AI passes only which parts it ran, each once: a
-plan's step numbers, whole numbers the plan has (none: all of them), a
-cleanup row's id or one of its folders' paths, an unused app's key. It
-never reads, adds or writes a figure. The one word `none` says nothing ran
-(the user declined each command at their AI's own prompt, M183): the
+plan's step numbers, whole numbers the plan has, a cleanup row's id or one
+of its folders' paths, an unused app's key. It never reads, adds or writes
+a figure. Naming no part is never "all of them" (M192): it is refused, for
+every task, and the receipt stays open. The one word `none` says nothing
+ran (the user declined each command at their AI's own prompt, M183): the
 receipt is closed and no line is written.
 
-One receipt at a time, one line for each: a second `done` is refused, and so
+A plan's steps are named by their numbers, so the receipt must number them
+as the plan its AI holds does (M206). `start` works the plan out again, and
+what can be cleaned may have changed since: the plan's own command carries
+that plan's mark, and a plan with other steps starts no receipt.
+
+One line for each receipt: a second `done` is refused, and so
 is one that comes more than two hours after its start. Once the line is
 written, what the cleanup changed is marked as changed at once
 (changed.json, M124): the rows it emptied, the folders and files it moved,
@@ -31,6 +41,7 @@ ever removed.
 """
 
 import datetime
+import hashlib
 import json
 import os
 import shlex
@@ -46,19 +57,32 @@ import categories
 import changed
 import disk_space as space
 import mounts
+import names
+import standins
 import units
 import unused_store
 
 SCHEMA = 1
+# the one file 1.0.2 kept for every task: a receipt it opened is still ended
 OPEN = "receipt-open.json"
+# the word a plan's own command names its plan by (M206)
+MARKED = "plan:"
+PLAN_CHANGED = (
+    "What Worldpoint would clean changed since this plan was made, so nothing was "
+    "started. Run nothing: ask for the plan again."
+)
+# a task's AI starts a plan's receipt by the plan's own command, which
+# names the plan: one written by hand names none, and its step numbers
+# could be another plan's (M206, the review of 2026-12-25, L3)
+NO_MARK = (
+    "Nothing was started: this start names no plan. Start the receipt with the "
+    "plan's own command, as the plan gives it."
+)
 # a task whose parts are a plan's steps, and the row its cleanup is filed under
 # ("": each step is filed under its own row, the one the plan names)
 PLANNED = {"empty-the-trash": "trash", "clean-up-my-downloads": "downloads",
            "clear-an-apps-cache": "app-caches", "remove-an-app-completely": "apps",
            "free-up-space": ""}  # fmt: skip
-# a plan whose steps are ticked one by one (run 7e, item 30; Downloads
-# since run 7f, item 32): naming none is never "all of them"
-TICKED = ("free-up-space", "clean-up-my-downloads")
 # a task whose parts are the scan's rows and their folders
 SCANNED = ("disk-cleanup",)
 # a task whose parts are the unused apps Worldpoint offers
@@ -68,15 +92,31 @@ STALE = 2 * 3600
 # the one word that ends a receipt with nothing run; no part has this name
 NONE = "none"
 NOTHING_RAN = "Nothing was run, so nothing is recorded."
+UNKNOWN_PART = "Name the parts that ran as the plan or the report names them."
+# a plan's receipt ended with no step named (M192): a yes to the question
+# may still be followed by a no to a command, so it is never "all of them"
+NO_STEP = (
+    "Say which steps ran: add their numbers after this command, each once. If none "
+    "ran, add the one word none instead."
+)
 # what a removed package's files are filed under: the receipt names no file
 # of the package's, only where packages live
 PACKAGES = "/usr"
 
 
+def no_disk_named():
+    """Under the test suite, whether no test named the disk to read: the
+    receipt then reads none, never the machine's own (M123)."""
+    return standins.suite_runs() and not standins.named("WORLDPOINT_TEST_STATVFS")
+
+
 def free_now():
     """Free space on "/", as the engine samples it, after the file system
-    wrote its state: btrfs gives deleted space back only then."""
-    hooked = os.environ.get("WORLDPOINT_TEST_STATVFS")
+    wrote its state: btrfs gives deleted space back only then. None under
+    the test suite when no disk is named."""
+    if no_disk_named():
+        return None
+    hooked = standins.named("WORLDPOINT_TEST_STATVFS")
     root = mounts.root_mount(mounts.read()) if not hooked else None
     if root and root.get("fstype") == "btrfs":
         try:
@@ -88,8 +128,11 @@ def free_now():
     return s["bavail"] * s["frsize"]
 
 
-def part(name, commands, paths, size):
-    return {"name": name, "commands": commands, "paths": paths, "size_bytes": size}
+def part(name, commands, paths, size, row_steps=None):
+    """`row_steps`: how many steps its row has when the row is cleaned
+    whole by several commands and has one size for them all (M281)."""
+    doc = {"name": name, "commands": commands, "paths": paths, "size_bytes": size}
+    return dict(doc, row_steps=row_steps) if row_steps else doc
 
 
 def recorded(argv):
@@ -112,8 +155,57 @@ def plan_parts(plan):
         argv = recorded([str(a) for a in step.get("argv") or []])
         paths = [p for p in step.get("paths") or [] if str(p).startswith("/")]
         parts[str(n)] = part(step.get("row") or step.get("text", ""), [shlex.join(argv)],
-                             paths, step.get("size_bytes"))  # fmt: skip
+                             paths, step.get("size_bytes"), step.get("row_steps"))  # fmt: skip
     return parts
+
+
+def expected_of(parts, ran):
+    """(what the parts that ran were expected to free, whether all of it
+    was measured). A row cleaned whole by several commands has one size
+    for them all: it counts when every step of that row ran, and with one
+    declined (M183) nothing is expected of the rest (M281)."""
+    total, measured, rows = 0, True, set()
+    for p in ran:
+        if not p.get("row_steps"):
+            total += p["size_bytes"] or 0
+            measured = measured and p["size_bytes"] is not None
+            continue
+        if p["name"] in rows:
+            continue
+        rows.add(p["name"])
+        steps = [
+            q for q in parts.values() if q.get("row_steps") and q["name"] == p["name"]
+        ]
+        sizes = [q["size_bytes"] for q in steps if q["size_bytes"] is not None]
+        if sizes and all(q in ran for q in steps):
+            total += sum(sizes)
+        else:
+            measured = False
+    return total, measured
+
+
+def plan_mark(plan):
+    """A plan's steps as one short word: each step's commands and paths, in
+    the plan's order. Not its sizes or its words: a size measured again is
+    still the same plan, and its numbers still name the same steps."""
+    held = [[n, p["commands"], p["paths"]] for n, p in plan_parts(plan).items()]
+    return hashlib.sha256(json.dumps(held).encode()).hexdigest()[:12]
+
+
+def open_file(task):
+    """One open receipt for each task (M206): a second task that starts
+    before the first ends takes nothing of the first one's."""
+    return space.state_file(f"receipt-open-{task}.json")
+
+
+def opened(task):
+    """(the task's open receipt, its file): its own, else the one file an
+    older version kept for every task; (None, "") with none."""
+    for path in (open_file(task), space.state_file(OPEN)):
+        doc = space.load_state(path)
+        if isinstance(doc, dict) and doc.get("task") == task:
+            return doc, path
+    return None, ""
 
 
 def scan_parts():
@@ -218,7 +310,7 @@ def remeasure(rows):
         pass
 
 
-def start(task, now):
+def start(task, now, mark=None):
     if task in PLANNED:
         try:
             plan = json.loads(sys.stdin.read())
@@ -226,6 +318,13 @@ def start(task, now):
             return say("no-plan", "There is no plan to keep a receipt for.", 1)
         if not isinstance(plan, dict) or plan.get("state") != "ok":
             return say("no-plan", "The plan has nothing to run, so there is no receipt.", 1)  # fmt: skip
+        # the plan in hand, step for step, or its numbers would name other
+        # steps here (M206). A person at a terminal holds none: no mark.
+        # A task's AI always holds one, and names it
+        if mark is None and AS_JSON:
+            return say("no-mark", NO_MARK, 1)
+        if mark is not None and mark != plan_mark(plan):
+            return say("plan-changed", PLAN_CHANGED, 1)
         parts = plan_parts(plan)
     elif task in SCANNED:
         parts = scan_parts()
@@ -233,62 +332,63 @@ def start(task, now):
         parts = unused_parts()
     if not parts:
         return say("nothing", "Worldpoint lists nothing this task could run.", 1)
-    space.write_json(space.state_file(OPEN), {
+    space.write_json(open_file(task), {
         "schema": SCHEMA, "task": task, "started": now, "avail_before": free_now(),
         "done": False, "parts": parts})  # fmt: skip
     return say("started", "Free space is noted. Run the commands, then finish the receipt.")  # fmt: skip
 
 
 def chosen(doc, what):
-    """The parts that ran: all of a plan's when none is named. Each is one
-    of the parts `start` wrote down (a plan's steps are "1", "2", ...), named
-    once: a part named twice would count its size twice."""
+    """The parts that ran, and the words that name none. Each part is one
+    `start` wrote down (a plan's steps are "1", "2", ...), named once: a
+    part named twice would count its size twice. None named is none chosen,
+    for every task (M192): a step the user declined was never run."""
     parts = doc["parts"]
-    if not what and doc["task"] in PLANNED and doc["task"] not in TICKED:
-        return list(parts.values()), []
     unknown = [w for i, w in enumerate(what) if w not in parts or w in what[:i]]
     return [parts[w] for w in what if w in parts], unknown
 
 
 def done(task, what, now):
-    doc = space.load_state(space.state_file(OPEN))
-    if not isinstance(doc, dict) or doc.get("task") != task or doc.get("done"):
+    doc, held_in = opened(task)
+    if doc is None or doc.get("done"):
         return say("not-started", "No receipt was started for this task.", 1)
     if not 0 <= now - doc.get("started", 0) <= STALE:
         return say("too-late", "The receipt was started too long ago to be read against.", 1)  # fmt: skip
     if what == [NONE]:
         # nothing ran (the user declined each command, M183): the receipt
         # is closed and no line is written, so no cleanup is recorded
-        space.write_json(space.state_file(OPEN), {**doc, "done": True})
+        space.write_json(held_in, {**doc, "done": True})
         return say("nothing-ran", NOTHING_RAN)
     ran, unknown = chosen(doc, what)
     if unknown or not ran:
-        return say("unknown-part", "Name the parts that ran as the plan or the report names them.",
-                   2, unknown=unknown)  # fmt: skip
+        text = NO_STEP if not what and task in PLANNED else UNKNOWN_PART
+        return say("unknown-part", text, 2, unknown=unknown)
     after = free_now()
     before = doc["avail_before"]
-    expected = sum(p["size_bytes"] or 0 for p in ran)
-    names, paths, commands = [], [], []
+    expected, measured = expected_of(doc["parts"], ran)
+    rows, paths, commands = [], [], []
     for p in ran:
         row = PLANNED.get(task) or p["name"]
-        names += [row] if row not in names else []
+        rows += [row] if row not in rows else []
         commands += [c for c in p["commands"] if c not in commands]
         paths += [x for x in p["paths"] if x not in paths]
     line = {
         "t": datetime.datetime.fromtimestamp(now).astimezone().isoformat(timespec="seconds"),
-        "categories": names, "commands": commands, "paths": paths or [PACKAGES],
+        "categories": rows, "commands": commands, "paths": paths or [PACKAGES],
         "avail_before": before, "avail_after": after, "freed_bytes": after - before,
         "estimated_bytes": expected, "task": task,
     }  # fmt: skip
-    # one whole line, in one write: the engine reads this file while it grows
+    # one whole line, in one write: the engine reads this file while it grows.
+    # One line to every reader (M261): a name's U+2028 is a line end to many
+    # of them, so a character nobody can see is written as its escape
     space.make_dir(space.state_dir())
     fd = os.open(space.state_file("cleanups.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)  # fmt: skip
     try:
-        os.write(fd, (json.dumps(line, ensure_ascii=False) + "\n").encode())
+        os.write(fd, (names.json_text(line) + "\n").encode())
     finally:
         os.close(fd)
-    space.write_json(space.state_file(OPEN), {**doc, "done": True})
-    freed, measured = after - before, all(p["size_bytes"] is not None for p in ran)
+    space.write_json(held_in, {**doc, "done": True})
+    freed = after - before
     remeasure(mark_changed(ran, task, now))
     emptied = any(shlex.split(c)[:3] == ["gio", "trash", "--empty"] for c in commands)
     trashed = [to_trash(p) for p in ran]
@@ -337,16 +437,21 @@ def main(argv=None):
     AS_JSON = "--json" in argv
     argv = [a for a in argv if a != "--json"]
     if len(argv) < 2 or argv[0] not in ("start", "done") or argv[1] not in TASKS:
-        print("usage: worldpoint receipt " + "|".join(TASKS) + " start | [PART ...] [--json]",
+        print("usage: worldpoint receipt " + "|".join(TASKS) + " start [plan:MARK] | [PART ...] [--json]",
               file=sys.stderr)  # fmt: skip
         return 2
     if space.refuses_real_state():
         print("refusing to write a receipt: this is the real state folder and "
               "WORLDPOINT_TESTING=1 (D38)", file=sys.stderr)  # fmt: skip
         return 3
+    if no_disk_named():
+        print("refusing to read free space: WORLDPOINT_TESTING=1 and no test named "
+              "the disk to read (M123)", file=sys.stderr)  # fmt: skip
+        return 3
     now = int(space.parse_now(None))
     if argv[0] == "start":
-        return start(argv[1], now)
+        marks = [a[len(MARKED) :] for a in argv[2:] if a.startswith(MARKED)]
+        return start(argv[1], now, marks[0] if marks else None)
     return done(argv[1], argv[2:], now)
 
 

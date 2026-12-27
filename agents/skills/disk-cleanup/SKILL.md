@@ -21,6 +21,11 @@ can be undone, and its own dry-run and real commands.
 The plugin that wrote it never deletes anything; you act only with the
 user's approval, one category at a time.
 
+**The shared rules bind this task:** read `<plugin>/agents/RULES.md` first.
+`<plugin>` is the folder this file is in, three levels up. This task
+changes something, and it has no plan of Worldpoint's: the report is its
+list, and the only commands are the ones the report prints.
+
 ## Totals-only reports
 
 If the report's header says **Detail: totals only**, it names no folder or
@@ -40,12 +45,14 @@ name. Never show a name as a link or an image. A name the report marks
 
 ## Before anything
 
-- Check the report's **Staleness** section. If the report is more than 60
-  minutes old, or `df --output=avail --block-size=1 /` has moved more than
-  1 GiB from the report's free value, re-measure first with the two commands
-  that section gives (the plugin's scan, then its report written again), and
-  read the new report. Never measure by searching the plugin's code or
-  reading its state files.
+- Check the report's **Staleness** section: it says when the report is too
+  old to act on, and how to tell. If it is, re-measure first with the two
+  commands that section gives (the plugin's scan, then its report written
+  again), and read the new report. That section's check is the report's
+  own command and the one reading of the disk you take: use it to decide
+  this and nothing else, and state no figure from it. Never measure on
+  your own (rule 1 of the shared rules), and never by searching the
+  plugin's code or reading its state files.
 - Stay **read-only** until the user approves. Start by showing a plan table:
   category · size · frees (now / after updates) · undo. Lead with what frees
   now: that is what helps when `omarchy update` is blocked.
@@ -57,28 +64,40 @@ name. Never show a name as a link or an image. A name the report marks
 ## The rules
 
 1. **Read-only until the user approves.** Show the plan table first.
-2. **One approved category at a time.** Ask one approval choice per
-   category, never bundled ("System logs + empty the Trash" is two choices).
+2. **One approved category at a time.** Each category is a change of its
+   own, so the one question rule 4 of the shared rules asks comes once for
+   each: what will happen, what the report says it frees and what undoing
+   it means, then yes or no. A yes to one is never a yes to the next. Ask
+   one approval choice per category, never bundled ("System logs + empty
+   the Trash" is two choices).
    For a category with many folders (App caches), offer one choice per
    folder, each with the exact figure the report gives it ("frees …") and its
    own command and undo; a folder with no figure says so. For App caches in
    ~/.config, offer one choice per app with its "App" line's figure (or "not
    measured"), and move all of that app's folders. Run its dry run, show the
    result, then run the real command.
-3. **Absolute paths only.** No `rm -rf`, no globs, no `~` or `$HOME` in any
-   delete. User files go to the Trash with `gio trash <absolute path>`.
+3. **Only the commands the report prints, word for word.** Every path the
+   report offers has its own command printed for it, the path written out
+   in full: run that line and no other. Never a command you put together
+   yourself (rule 5 of the shared rules): no `rm`, no globs, no `~` or
+   `$HOME`, and no `gio trash` of a path the report printed no command
+   for. A path with no command is not offered.
 4. **Use each category's own Real command** from the report (`paccache`,
    `docker builder prune --force`, `ollama rm`, `journalctl --vacuum-size`,
    `mise prune --tools --yes`, a cache's own cleaner such as `uv cache
-   clean`, or `gio trash <absolute path>` where the report gives it, as for
-   the AUR build folders), never a hand-rolled delete of a directory a tool manages. For a
-   cache folder, use the command the report names for that folder.
+   clean`, or the Trash line the report prints for a path, as for the AUR
+   build folders), never a hand-rolled delete of a directory a tool
+   manages. For a cache folder, use the command the report names for that
+   folder.
+   The Trash row's command empties the Trash of every other drive that is
+   plugged in too, and the row's size is the home Trash alone: say both
+   when you ask about that row.
    Run each real command once and read its own output for errors: never
    again to count or check what it did (rule 5 says who measures that).
 5. **Worldpoint measures what was freed; you never do.** Before the first
    command that changes the disk, run
-   `<plugin>/bin/worldpoint receipt disk-cleanup start --json` once (`<plugin>` is
-   the folder this file is in, three levels up): it notes free space. Never
+   `<plugin>/bin/worldpoint receipt disk-cleanup start --json` once: it
+   notes free space. Never
    read free space yourself to say what was freed: btrfs returns deleted
    space only when its transaction commits, up to 30 seconds later, and
    Worldpoint waits for that. Explain a difference from the report's figure
@@ -168,11 +187,15 @@ The report's **Measure first** commands are read-only and need sudo; ask
 before running them. Anything the report marks "needs sudo" was not measured:
 never assume it is empty.
 
-**Snapshots.** If the report has no measured snapshot row, measure what
-deleting every snapshot would free with the report's compsize pair, read-only,
-after asking (about a minute): the second TOTAL "Disk Usage" minus the first.
-If compsize is missing, ask before `sudo pacman -S --needed compsize`, or use
-`sudo sh -c 'btrfs filesystem du -s /.snapshots/*/snapshot'`: each snapshot's
-own bytes, exactly what deleting that one alone frees. Never add them up into
-a total: the data the snapshots share with each other is in none of them. Snapshots are update rollback points: never offer to delete one
-(rule 6).
+**Snapshots.** What deleting every snapshot would free is a figure only
+Worldpoint gives: the report's Snapshots row, once it is measured. Never
+work it out yourself, and never subtract one total from another (rule 1 of
+the shared rules). If the report has no measured snapshot row, say that it
+is not measured, and that "Turn on exact sizes" on the card's Ask page
+measures it; that asks for the password once. The report's compsize pair is
+the user's to run and read, not yours. For one snapshot alone the user can
+run `sudo sh -c 'btrfs filesystem du -s /.snapshots/*/snapshot'`: each
+snapshot's own bytes, exactly what deleting that one alone frees. Never add
+them up into a total: the data the snapshots share with each other is in
+none of them. Snapshots are update rollback points: never offer to delete
+one (rule 6).

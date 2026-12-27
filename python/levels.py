@@ -2,12 +2,14 @@
 
 Each level is entered when free space drops below its line and cleared only
 when free space rises a margin above it, so a disk hovering on a line does not
-flap. Blocked is Omarchy's own update gate (10 GiB, df avail), not a setting.
+flap. Blocked is Omarchy's own update gate (10 GiB, df avail), not a setting:
+it is said only while that gate blocks (`said`, M262).
 """
 
 import os
 
 import mounts
+import standins
 import units
 
 GIB = units.GIB
@@ -81,6 +83,16 @@ def next_level(prev, avail, line):
     return level
 
 
+def said(level, avail):
+    """The level as the card, the bar and the report say it (M262). Blocked
+    is Omarchy's own check, which passes again at its line. The level kept
+    for the notifications holds Blocked up to BLOCKED_CLEAR, so a disk on
+    the line sends nothing twice; said, that stretch is Critical, the level
+    it clears to: Critical's own clear line is above it (settings_valid)."""
+    passes_again = level == "blocked" and avail >= BLOCKED_ENTER
+    return "critical" if passes_again else level
+
+
 def effective(level, pressure):
     """The metadata check lifts the level to at least Critical."""
     if pressure and rank(level) < rank("critical"):
@@ -95,7 +107,7 @@ NO_SYSFS = "/nonexistent/sys-fs-btrfs"
 def sysfs_btrfs():
     """/sys/fs/btrfs, or the test's stand-in. Under the test suite never
     this machine's own (M123): with none named, one that is not there."""
-    hook = os.environ.get("WORLDPOINT_TEST_SYSFS_BTRFS")
+    hook = standins.named("WORLDPOINT_TEST_SYSFS_BTRFS")
     if hook:
         return hook
     return NO_SYSFS if os.environ.get("WORLDPOINT_TESTING") == "1" else "/sys/fs/btrfs"
@@ -156,6 +168,19 @@ def on_disk(mount_table, root=None):
     a = allocation(fs)
     meta = (a["metadata", "disk_total"], a["system", "disk_total"])
     return (None if None in meta else sum(meta)), a["data", "bytes_used"]
+
+
+def metadata_as_written(meta):
+    """Whether this is what `metadata` returns, or None for no check yet:
+    alerts.json keeps it from one tick to the next (M226)."""
+    if meta is None:
+        return True
+    return (
+        isinstance(meta, dict)
+        and isinstance(meta.get("state"), str)
+        and all(units.whole(meta.get(k)) for k in ("unallocated", "used", "total"))
+        and isinstance(meta.get("pressure"), bool)
+    )
 
 
 def metadata(mount_table, root=None):

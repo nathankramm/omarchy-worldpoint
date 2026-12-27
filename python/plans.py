@@ -38,10 +38,16 @@ import backup
 import categories
 import disk_space as space
 import measure
+import mounts
+import names as filenames
 import names_set
+import receipt
 import screen_time as clock
+import standins
+import trash_move
 import units
 import unused_store
+import walk
 
 SCHEMA = 1
 PLUGIN_ID = "io.github.nathankramm.worldpoint"
@@ -64,13 +70,67 @@ NOT_CLEARED = (
     "out by itself within a few hours."
 )
 FOLDERS_NOTE = (
-    "Folders are listed only where the folder's name is exactly this app's own id. Its "
-    "settings folders are not known to Worldpoint: look in ~/.config for them yourself."
+    "Folders are listed only where the folder's name is exactly this app's own id. "
+    "Settings are never part of a plan: Worldpoint moves no settings folder. Where it "
+    "knows one, the app's page in the card shows it; look in ~/.config for others yourself."
 )
 NAMES_NOTE = (
     "A name changes how an app is shown, never what was recorded. Hidden apps fold into "
     "Other; the total does not change."
 )
+# "Report for your AI: totals only" (D127) is on: the report names no file
+# and the stored apps no cache folder, so a plan that needs one has nothing
+# to plan from. It says the setting is why, in these words (M240), never
+# that nothing is old or that no cache folder is known. The setting by the
+# name its page gives it; the page by its row's.
+TOTALS_ON = '"Report for your AI: totals only" is on, so '
+TURN_OFF = 'turn it off under "Change Worldpoint\'s settings"'
+TOTALS_DOWNLOADS = (
+    TOTALS_ON + "Worldpoint lists no file here. To clean Downloads, " + TURN_OFF
+    + " and start this again."
+)  # fmt: skip
+TOTALS_CACHE = (
+    TOTALS_ON + "Worldpoint lists no cache folder here. To clear an app's cache, "
+    + TURN_OFF + " and start this again."
+)  # fmt: skip
+TOTALS_FREE = (
+    TOTALS_ON + "no cache folder is in this list, and Clean up my Downloads lists no "
+    "file: " + TURN_OFF + " for those."
+)  # fmt: skip
+TOTALS_REMOVE = (
+    TOTALS_ON
+    + "this app's cache folders are not listed here: they stay where they are."
+)
+# Bring back something I removed (M295): what went to the Trash is a file
+# or a folder by its name, and so is everything else in it
+TOTALS_BACK = (
+    TOTALS_ON + "Worldpoint names nothing that is in the Trash or went there. To bring "
+    "one of those back, " + TURN_OFF + " and start this again."
+)
+# ... and off again, with the folders not worked out under that yet: the
+# tick that stored it started that (M199), so moments
+TOTALS_WAS = (
+    "The cache folders are being worked out again now that totals only is off: start "
+    "this again in a minute."
+)
+TOTALS = "totals"
+
+
+def totals_only(report):
+    """Whether the Space report in hand was cut to totals (D127)."""
+    return report.get("detail") == TOTALS
+
+
+def folders_held(doc):
+    """Why the stored apps list no cache folder a plan may name, as the
+    note to say, or "": the setting is on, whatever the join still holds
+    (M199: a join made with names is no list for an AI while it is); or it
+    is off again and the join that follows has not run."""
+    if apps_store.detail_now() == apps_store.TOTALS:
+        return TOTALS_CACHE
+    if (doc or {}).get("detail") == apps_store.TOTALS:
+        return TOTALS_WAS
+    return ""
 
 
 def plan(plan_id, state="ok", steps=(), notes=(), total=None, question=""):
@@ -99,13 +159,140 @@ YES_OR_NO = " Yes or no?"
 UNMEASURED = "Its size is not measured yet: the receipt will say what was freed."
 
 
-def trash_question(size):
+# ---- The Trash of every other drive (M303) -------------------------------
+# `gio trash --empty` empties the home Trash and the Trash of each other
+# drive that is plugged in. The command stays (a decision of
+# 2026-12-26 on the audit's `trash-all-drives`): the question names each of
+# those with its size, and none of it is space on this disk. They are
+# looked for as the plan is made, never by a scan: a drive is plugged in in
+# a second, and a scan touches no other drive.
+ALSO_EMPTIED = (
+    "It also empties the Trash on {drives}, which frees nothing on this disk."
+)
+NOT_MEASURED = "size not measured"
+# the most drives a question names; the rest are counted
+DRIVES_MOST = 5
+# the most of a drive's mount point a question says: its end, the drive's
+# own name
+DRIVE_SAID = 120
+# a share's Trash is emptied too and is never looked into: a share that does
+# not answer would hold the plan up for as long as it stays away
+NETWORK = ("nfs", "nfs4", "cifs", "smb3")
+NETWORK_SAID = (
+    "It also empties the Trash of a network drive that is connected, if it has one: "
+    "Worldpoint does not look into those."
+)
+
+
+def mounts_now():
+    """The mount table as the plan is made. Under the test suite only `/`
+    and the mounts in the made-up home (M123): any other mount point of a
+    test's table is a folder of this machine's."""
+    table = mounts.read()
+    if not standins.suite_runs():
+        return table
+    home = os.path.realpath(os.path.expanduser("~"))
+    return [m for m in table
+            if m["mount_point"] == "/" or mounts.under(m["mount_point"], home)]  # fmt: skip
+
+
+def other_drives(table):
+    """Where the other drives are mounted: a block device's mount on another
+    disk than `/` (a subvolume or a bind mount of this disk is this disk,
+    M256; memory and a share are no block device)."""
+    points = {m["mount_point"] for m in table if m["source"].startswith("/dev/")}
+    return sorted(p for p in points if p != "/" and mounts.other_disk(p, table))
+
+
+def drive_trash(drive, foreign):
+    """What this account's Trash on `drive` holds, in bytes: the two places
+    the Trash specification gives a drive, each one's two folders and never
+    their own blocks (M122). 0 with nothing there; None where some of it
+    cannot be read. A link in a Trash's place is another folder's and is
+    never followed."""
+    uid = str(os.getuid())
+    shared = os.path.join(drive, ".Trash")
+    tops = [os.path.join(drive, f".Trash-{uid}")]
+    if not os.path.islink(shared):
+        tops.append(os.path.join(shared, uid))
+    total = 0
+    for top in tops:
+        if os.path.islink(top):
+            continue
+        for part in categories.TRASH_HOLDS:
+            size, unreadable = walk.inside(os.path.join(top, part), foreign)
+            if size is None or unreadable:
+                return None
+            total += size
+    return total
+
+
+def marked(ch):
+    """One character of a name between a question's quotes (M234)."""
+    if ch in '\\"':
+        return "\\" + ch
+    return filenames.escape(ch) if filenames.odd(ch) else ch
+
+
+def drive_said(point):
+    """A drive's mount point as a question says it: every character nobody
+    can see a visible escape, a quote marked so the name's end stays plain,
+    and of a long one its end, never half an escape."""
+    parts = [marked(ch) for ch in point]
+    if sum(map(len, parts)) <= DRIVE_SAID:
+        return "".join(parts)
+    out = ""
+    for part in reversed(parts):
+        if len(out) + len(part) > DRIVE_SAID - 1:
+            break
+        out = part + out
+    return "…" + out
+
+
+def listed(parts, more=""):
+    """One, "a and b", or "a, b and c": the first DRIVES_MOST of `parts`,
+    the rest counted (`more`: what they are, said after the count)."""
+    left = len(parts) - DRIVES_MOST
+    if left > 0:
+        what = f" {more}{'' if left == 1 else 's'}" if more else ""
+        parts = [*parts[:DRIVES_MOST], f"{left} more{what}"]
+    if len(parts) < 2:
+        return "".join(parts)
+    return ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def also_emptied(report):
+    """(sentence, note) of what else `gio trash --empty` empties (M303).
+    The sentence, for the question: each other drive whose Trash holds
+    something, with its size; under totals only how many and how much,
+    never which. The note: that a share's Trash goes too, while one is
+    connected. "" for each with nothing to say."""
+    table = mounts_now()
+    foreign = walk.foreign_mount_points(table)
+    found = [(drive, drive_trash(drive, foreign)) for drive in other_drives(table)]
+    found = [(drive, size) for drive, size in found if size != 0]
+    note = NETWORK_SAID if any(m["fstype"] in NETWORK for m in table) else ""
+    if not found:
+        return "", note
+    sizes = [NOT_MEASURED if size is None else units.fine_size(size) for _, size in found]  # fmt: skip
+    if totals_only(report):
+        drives = f"{len(found)} other drive{'' if len(found) == 1 else 's'} ({listed(sizes)})"  # fmt: skip
+    else:
+        drives = listed([f'"{drive_said(drive)}" ({size})'
+                         for (drive, _), size in zip(found, sizes)], "drive")  # fmt: skip
+    return ALSO_EMPTIED.format(drives=drives), note
+
+
+def trash_question(size, also=""):
+    """`also`: what else the command empties, said before the answer is
+    asked for."""
     if size is None:
-        return "Empty the trash? Its size is not measured yet, and it can't be undone." + YES_OR_NO  # fmt: skip
-    return (
-        f"Empty the trash? It frees {units.fine_size(size)} and can't be undone."
-        + YES_OR_NO
-    )
+        first = "Empty the trash? Its size is not measured yet, and it can't be undone."  # fmt: skip
+    else:
+        first = (
+            f"Empty the trash? It frees {units.fine_size(size)} and can't be undone."
+        )
+    return " ".join(part for part in (first, also) if part) + YES_OR_NO
 
 
 def category(report, cid):
@@ -131,13 +318,27 @@ def moved(here, argv, *where):
     return list(argv)
 
 
+ELSEWHERE = (
+    "That folder is on another disk: clearing it frees no space on this one, so "
+    "there is nothing to plan."
+)
+
+
+def unplanned(plan_id, c):
+    """The plan of a row the scan does not offer: on another disk (M256),
+    else not measured."""
+    if c is not None and c.get("state") == categories.OTHER_DISK:
+        return plan(plan_id, "other-disk", notes=[ELSEWHERE])
+    return plan(plan_id, "not-measured",
+                notes=["The last scan did not measure this: nothing to plan."])  # fmt: skip
+
+
 def category_plan(plan_id, report, cid):
     """A plan from one cleanup category of the Space report that is one
     command (the Trash): its own commands and its size."""
     c = category(report, cid)
     if c is None or c.get("state") != "ok":
-        return plan(plan_id, "not-measured",
-                    notes=["The last scan did not measure this: nothing to plan."])  # fmt: skip
+        return unplanned(plan_id, c)
     # a row found with something in it whose exact size is not measured (the
     # report gives it no figure, D78) is still planned, with no size
     size = c.get("reclaimable")
@@ -151,7 +352,8 @@ def category_plan(plan_id, report, cid):
     if not steps:
         return plan(plan_id, "nothing", notes=["The report offers no command for this.", c.get("note", "")])  # fmt: skip
     notes = [c.get("note", ""), UNMEASURED if size is None else ""]
-    return plan(plan_id, "ok", steps, notes, size, trash_question(size))
+    also, shares = also_emptied(report) if cid == "trash" else ("", "")
+    return plan(plan_id, "ok", steps, [*notes, shares], size, trash_question(size, also))  # fmt: skip
 
 
 # ---- Clean up my Downloads (run 7f, item 32): one tick-list, as Free up space
@@ -216,9 +418,11 @@ def downloads_plan(report, here=""):
     pid = "clean-up-my-downloads"
     c = category(report, "downloads")
     if c is None or c.get("state") != "ok":
-        doc = plan(pid, "not-measured",
-                   notes=["The last scan did not measure this: nothing to plan."])  # fmt: skip
-        return dict(doc, choices=[], more_choices=[])
+        return dict(unplanned(pid, c), choices=[], more_choices=[])
+    if totals_only(report):
+        # the row has its total and no file: "none is old" would be false
+        return dict(plan(pid, "totals-only", notes=[TOTALS_DOWNLOADS]), choices=[],
+                    more_choices=[])  # fmt: skip
     # the report gives the row's commands in one list, one per file: a
     # file's command is the one whose last word is exactly its path, and a
     # file with none (an unusual name, D114) is not planned
@@ -291,6 +495,15 @@ TRASH_SAID = (
     "Empties everything already in the Trash, and whatever you tick here that goes "
     "to the Trash. It can't be undone."
 )
+# never listed: a move Worldpoint's own guarded move would refuse (M207)
+ELSEWHERE_SAID = (
+    "{label} ({size}) is not listed: Worldpoint itself moves only cache folders in "
+    ".cache and .config. The report (Copy report) has its command."
+)
+LINKED_SAID = (
+    "{count} cache {are} reached through a link, so {they} not listed: Worldpoint "
+    "itself moves no folder through a link. The report (Copy report) has {their}."
+)
 NOTHING_TO_FREE = "The last scan found nothing Worldpoint can offer to clean."
 NOT_SCANNED = "The disk has not been scanned yet, so there is nothing to plan."
 
@@ -304,13 +517,25 @@ def cache_name(path):
     return plain_name(path)
 
 
+def a_move(argv):
+    """Whether a scan's command moves one path to the Trash."""
+    return isinstance(argv, list) and len(argv) == 4 and argv[:3] == ["gio", "trash", "--"]  # fmt: skip
+
+
+def out_of_reach(c, argv):
+    """Whether this command of the scan's row `c` is a move Worldpoint's
+    own guarded move would refuse (M207): the plan lists no such step, one
+    refusal stops the whole cleanup."""
+    return a_move(argv) and not trash_move.in_reach(c["id"], argv[3])
+
+
 def free_step(here, c, argv, size, paths, text):
     """One command of a choice: a move to the Trash by Worldpoint's guarded
     move for a scanned cache folder (it checks the path against the last
     scan's list, M102), any other cleaner as the scan gave it."""
     words = list(argv)
     by_user = words[:1] == ["sudo"]
-    if len(words) == 4 and words[:3] == ["gio", "trash", "--"]:
+    if a_move(words):
         words = [os.path.join(here, "bin", "worldpoint"), "move-to-trash", "scanned", words[3]]  # fmt: skip
     doc = step(text, words, size, c.get("undo", ""), paths=paths, by_user=by_user)
     return dict(doc, row=c["id"])
@@ -346,10 +571,14 @@ def said_of(c, undo, trashed, by_user):
 def cache_choices(here, c):
     """~/.cache: one choice per folder the scan measured alone and gives a
     command; ~/.config's app caches: one per app, all of its folders. A
-    folder with no measured size is left out and counted."""
-    by_app, choices, unsized = {}, [], 0
+    folder with no measured size is left out and counted, and so is one
+    the guarded move would not take: (choices, unsized, out of reach)."""
+    by_app, choices, unsized, linked = {}, [], 0, 0
     for item in c.get("items") or []:
         argv, size = item.get("real"), item.get("frees_bytes")
+        if argv and not item.get("unusual") and out_of_reach(c, argv):
+            linked += 1
+            continue
         if not argv or item.get("unusual") or not units.whole(size, 0):
             unsized += 1 if argv and not item.get("unusual") else 0
             continue
@@ -368,29 +597,87 @@ def cache_choices(here, c):
         size = sum(i["frees_bytes"] for i in items)
         said = close_first(app) + " " + said_of(c, c.get("undo"), True, False)
         choices.append(free_choice(f"{possessive(app)} app caches", size, said, steps))
-    return choices, unsized
+    return choices, unsized, linked
 
 
-def row_choice(here, c):
-    """A row cleaned whole: its own commands, as the scan gave them."""
-    size = c.get("reclaimable") if c.get("exact") is not False else None
+def named_by(c, argv):
+    """The row's paths one of its commands names: the folder a move takes,
+    else the listed thing the command's last word is the name or the path
+    of (a model, a toolchain)."""
+    if a_move(argv):
+        return [argv[3]]
+    last = argv[-1] if argv else ""
+    return [i["path"] for i in c.get("items") or ()
+            if i.get("path") and not i.get("unusual") and last in (i.get("name"), i["path"])]  # fmt: skip
+
+
+def row_choice(here, c, also=""):
+    """A row cleaned whole: its own commands, as the scan gave them. Never
+    a move the guarded move would refuse (M207); with one left out, the
+    row's one size is no longer what these free, so it has none.
+
+    A row of several commands has still one size, kept on its first step.
+    Each step says how many the row has (`row_steps`) and what its own
+    command removes: the receipt counts the size only when every one of
+    them ran, and names only what did (M281)."""
+    real = (c.get("commands") or {}).get("real") or []
+    kept = [argv for argv in real if not out_of_reach(c, argv)]
+    whole = len(kept) == len(real) and c.get("exact") is not False
+    size = c.get("reclaimable") if whole else None
     paths = [i["path"] for i in c.get("items") or () if i.get("path")]
-    steps = [free_step(here, c, argv, size if n == 0 else None, paths if n == 0 else [], c["label"])
-             for n, argv in enumerate((c.get("commands") or {}).get("real") or [])]  # fmt: skip
+    several = len(kept) > 1
+    steps = [free_step(here, c, argv, size if n == 0 else None,
+                       named_by(c, argv) if several else paths, c["label"])
+             for n, argv in enumerate(kept)]  # fmt: skip
+    if several:
+        steps = [dict(s, row_steps=len(kept)) for s in steps]
     if not steps:
         return None
     by_user = any(s["by_user"] for s in steps)
     if c["id"] == "trash":
-        return free_choice("Empty the Trash", size, TRASH_SAID, steps)
-    return free_choice(
-        c["label"], size, said_of(c, c.get("undo"), False, by_user), steps
-    )
+        # what else its command empties is said on the line that is ticked
+        said = " ".join(part for part in (TRASH_SAID, also) if part)
+        return free_choice("Empty the Trash", size, said, steps)
+    said = said_of(c, c.get("undo"), False, by_user)
+    if c["id"] == "ollama":
+        said = f"{models_said(c)} {said}"
+    return free_choice(c["label"], size, said, steps)
+
+
+# `ollama rm` has no Trash behind it (M186): the line the user ticks names
+# the models it removes, the first of them when there are many (each is
+# still a command of its own, which the AI's own prompt shows by name), and
+# says what their age is an age of
+MODELS_NAMED = 5
+MODELS_SAID = (
+    "Removes {names}, pulled over 60 days ago: Worldpoint can't tell when a model "
+    "was last run."
+)
+
+
+def models_said(c):
+    names = [argv[-1] for argv in (c.get("commands") or {}).get("real") or []]
+    shown, more = names[:MODELS_NAMED], len(names) - MODELS_NAMED
+    if more > 0:
+        listed = f"{', '.join(shown)} and {more} more"
+    elif len(shown) > 1:
+        listed = f"{', '.join(shown[:-1])} and {shown[-1]}"
+    else:
+        listed = "".join(shown)
+    return MODELS_SAID.format(names=listed)
 
 
 def close_first(app):
     """ "Close the Claude app first.": the app as the user knows it, never a
     bare name that could be the AI asking (run 7f, item 34)."""
     return f"Close the {app} app first."
+
+
+def linked_said(count):
+    one = count == 1
+    return LINKED_SAID.format(
+        count=count, are="folder is" if one else "folders are",
+        they="it is" if one else "they are", their="its command" if one else "their commands")  # fmt: skip
 
 
 def free_now_text(report):
@@ -421,7 +708,9 @@ def free_up_space(report, here=""):
     if not cands:
         return dict(plan(pid, "not-measured", notes=[NOT_SCANNED]), choices=[],
                     more_choices=[], situation="")  # fmt: skip
-    choices, notes, unsized = [], [], 0
+    choices, notes, unsized, linked = [], [], 0, 0
+    if totals_only(report):
+        notes.append(TOTALS_FREE)
     for c in (c for group in cands.values() for c in group):
         if c.get("state") != "ok" or not c.get("reclaimable"):
             continue
@@ -430,12 +719,23 @@ def free_up_space(report, here=""):
         elif c["id"] == "downloads":
             notes.append(DOWNLOADS_SAID.format(size=units.reading(c["reclaimable"])))
         elif c["id"] in ("app-caches", "electron-caches"):
-            more, unsized_here = cache_choices(here, c)
+            more, unsized_here, linked_here = cache_choices(here, c)
             choices += more
             unsized += unsized_here
+            linked += linked_here
         else:
-            one = row_choice(here, c)
+            beyond = sum(out_of_reach(c, a) for a in (c.get("commands") or {}).get("real") or [])  # fmt: skip
+            if beyond and c["id"] not in trash_move.CACHE_ROWS:
+                notes.append(ELSEWHERE_SAID.format(label=c["label"], size=units.reading(c["reclaimable"])))  # fmt: skip
+                continue
+            # a cache row's own folders: in .cache, so through a link
+            linked += beyond
+            also, shares = also_emptied(report) if c["id"] == "trash" else ("", "")
+            notes += [shares] if shares else []
+            one = row_choice(here, c, also)
             choices += [one] if one else []
+    if linked:
+        notes.append(linked_said(linked))
     if not choices:
         return dict(plan(pid, "nothing", notes=[NOTHING_TO_FREE, *notes]), choices=[],
                     more_choices=[], situation="")  # fmt: skip
@@ -467,15 +767,18 @@ def free_up_space(report, here=""):
 
 
 def cleared_keys():
-    """The keys of the apps Unused apps' own checks cleared: never seen
-    open, nothing else needs them, not Omarchy's (unused.json's candidates,
-    and the kept ones, which passed the same checks)."""
+    """{key: its size in bytes} of the apps Unused apps' own checks
+    cleared: never seen open, nothing else needs them, not Omarchy's
+    (unused.json's candidates, and the kept ones, which passed the same
+    checks). None of them while that file is not there or cannot be read."""
     try:
         with open(unused_store.store_path(), encoding="utf-8") as f:
             doc = json.load(f)
     except (OSError, ValueError):
-        return set()
-    rows = (doc.get("candidates") or []) + (doc.get("kept") or [])
+        return {}
+    if not isinstance(doc, dict):
+        return {}
+    rows = [*(doc.get("candidates") or []), *(doc.get("kept") or [])]
     return {r.get("key"): r.get("size_bytes") for r in rows if isinstance(r, dict)}
 
 
@@ -543,15 +846,25 @@ def remove_app(app_id, here=""):
                      by_user=True)  # fmt: skip
         first["size_text"] = first["size_text"] or installed_size(doc, app_id)
         steps.append(first)
-    # the app's folders are the store's own list for it: exact matches only
+    # the app's folders are the store's own list for it: exact matches only;
+    # none while totals only holds them back, and the plan says so (M240)
+    held = folders_held(doc)
     sizes = {f["path"]: f for f in (doc.get("folders") or [])}
-    for path in app.get("folders") or []:
+    linked = 0
+    for path in () if held else app.get("folders") or []:
         f = sizes.get(path)
         if f and f.get("command"):
+            # the package goes first: a cache step the move then refused
+            # would stop the run with the app already gone (M207)
+            if not trash_move.its_own(path):
+                linked += 1
+                continue
             steps.append(step(f"Its cache folder {path}", moved(here, f["command"], "cache", app_id),
                               f.get("frees_bytes"), TO_TRASH, paths=[path]))  # fmt: skip
     others = ", ".join(app.get("shares_package") or [])
     notes = [SUDO if key.startswith("package:") else "", FOLDERS_NOTE,
+             TOTALS_REMOVE if held == TOTALS_CACHE else held,
+             linked_said(linked) if linked else "",
              f"The same package also holds {others}: it goes with this one." if others else ""]  # fmt: skip
     return plan(pid, "ok", steps, notes, question=remove_question(app, steps[0]))
 
@@ -582,11 +895,20 @@ def clear_cache(app_id, here=""):
     if app is None:
         return plan(pid, "unknown-app", notes=[
             "No installed app has this id. The ids are in `worldpoint json apps names`, under apps."])  # fmt: skip
+    held = folders_held(doc)
+    if held:
+        return plan(pid, "totals-only" if held == TOTALS_CACHE else "not-measured",
+                    notes=[held])  # fmt: skip
     sizes = {f["path"]: f for f in (doc.get("folders") or [])}
-    steps, total, takes = [], 0, 0
+    steps, total, takes, linked = [], 0, 0, 0
     for path in app.get("folders") or []:
         f = sizes.get(path)
         if f and f.get("command") and f.get("app") == app_id:
+            # no step the plan's own move always refuses (M207): it takes
+            # no folder through a link, and the plan says how many it left out
+            if not trash_move.its_own(path):
+                linked += 1
+                continue
             argv = moved(here, f["command"], "cache", app_id)
             # a step's figure is what it frees, where that was measured; the
             # folder's size is said as a size, in the question (M132)
@@ -597,7 +919,7 @@ def clear_cache(app_id, here=""):
             own = f.get("size_bytes") if "frees_bytes" in f else None
             takes = None if takes is None or own is None else takes + own
     if not steps:
-        return plan(pid, "nothing", notes=[NO_CACHE])
+        return plan(pid, "nothing", notes=[linked_said(linked) if linked else NO_CACHE])
     name = app.get("name") or app_id
     if total is not None:
         frees = f"It frees {units.fine_size(total)}"
@@ -609,7 +931,8 @@ def clear_cache(app_id, here=""):
                 f"the app builds it again as you use it.{YES_OR_NO}")  # fmt: skip
     # the one line said before the question (item 29): the question already
     # says when the space comes back and that the app builds it again
-    doc = plan(pid, "ok", steps, [CACHE_NOTE], total, question)
+    notes = [CACHE_NOTE, linked_said(linked) if linked else ""]
+    doc = plan(pid, "ok", steps, notes, total, question)
     return dict(doc, before=close_first(name))
 
 
@@ -640,25 +963,90 @@ def remove_worldpoint(here):
                 question=question)  # fmt: skip
 
 
+KEY_SAID = 64  # an app's own id is shorter; a line a program made up is cut here
+SEVERAL_LINES = (
+    "This app's stored key holds a line break, which no app's own id does. Worldpoint "
+    "plans nothing for it and asks nothing. To hide it all the same, add the key to "
+    "`hide` in ~/.config/omarchy/worldpoint/names.json by hand."
+)
+
+
+def key_said(key):
+    """A stored key as a question says it (M234): a key is whatever its
+    program named its window, so every character nobody can see is a
+    visible escape, a quote is marked so the key's end stays plain, and no
+    more than KEY_SAID characters of it are said, never half an escape."""
+    parts = [
+        "\\" + ch if ch in '\\"' else filenames.escape(ch) if filenames.odd(ch) else ch
+        for ch in key
+    ]
+    if sum(map(len, parts)) <= KEY_SAID:
+        return "".join(parts)
+    out = ""
+    for part in parts:
+        if len(out) + len(part) > KEY_SAID - 1:
+            break
+        out += part
+    return out + "…"
+
+
+NO_NAME_BEFORE = "nothing to take back: it has no name of yours"
+
+
+def label_before(key):
+    """The user's own name for a key as names.json has it now: "" for none,
+    None for one that is not printed (several lines, a character nobody
+    can see, spaces at an end, longer than the writer takes): the file is
+    the user's to edit, and a line of it is no word of a command."""
+    doc, _ = names_set.read_names(clock.DEFAULT_NAMES)
+    had = names_set.shown_as(doc or {}, key)["label"]
+    if not had:
+        return ""
+    if not isinstance(had, str) or had != had.strip():
+        return None
+    if len(had) > names_set.LABEL_CHARS or any(map(filenames.odd, had)):
+        return None
+    return had
+
+
+def names_undo(verb, key):
+    """The line that takes one names change back (M269). A rename over a
+    name the user had given, and taking that name off, are undone by the
+    rename back to it: `names reset` would take their own name off too."""
+    word = shlex.quote(key)
+    if verb in ("rename", "reset"):
+        had = label_before(key)
+        if had is None:
+            return f"worldpoint names rename {word}, with the name it had"
+        if had:
+            return f"worldpoint names rename {word} {shlex.quote(had)}"
+        return f"worldpoint names reset {word}" if verb == "rename" else NO_NAME_BEFORE
+    return f"worldpoint names {'show' if verb == 'hide' else 'hide'} {word}"
+
+
 def names_plan(here, key, verb, label):
     """One names.json change, by the command that writes it."""
     pid = "rename-or-hide-an-app"
     if verb not in NAME_VERBS or (verb == "rename") != bool(label):
         return plan(pid, "bad-request", notes=[
             "Give a stored key, then: rename LABEL, hide, show or reset."])  # fmt: skip
-    hist, _ = clock.load_history(clock.DEFAULT_HISTORY)
-    known = {k for rec in (hist or {}).get("days", {}).values() for k in rec["apps"]}
-    if key not in known:
+    # every key the writer takes: a program the ledger saw run with no
+    # minute in front is in no day's apps, and is a stored key all the same
+    if key not in names_set.stored_keys(clock.DEFAULT_HISTORY):
         return plan(pid, "unknown-key", notes=[
             "No recorded app has this exact key. The keys are in `worldpoint json keys`."])  # fmt: skip
-    # the plan keeps the change, and the command names none of it (M110)
+    # the question is asked word for word as Worldpoint's own: a key of
+    # several lines would put a program's lines into it (M234)
+    if key.splitlines() != [key]:
+        return plan(pid, "key-of-several-lines", notes=[SEVERAL_LINES])
+    # the plan keeps the change (M110) and the command names it again: the
+    # prompt the command meets shows the command and nothing else (M204)
     names_set.note_plan(verb, key, label, int(space.parse_now(None)))
-    argv = [os.path.join(here, "bin", "worldpoint"), "names", "--planned"]
-    undo = {"rename": "names reset", "hide": "names show", "show": "names hide",
-            "reset": "names rename, with the label it had"}[verb]  # fmt: skip
-    # the app by the stored key the user was shown beside its name: a key
-    # is one word, and the question must not carry a name's own words
-    shown = key
+    argv = [os.path.join(here, "bin", "worldpoint"), "names", "--planned", verb, key]
+    argv += [label] if verb == "rename" else []
+    # the app by the stored key the user was shown beside its name, and
+    # never by the name: the question must not carry a name's own words
+    shown = key_said(key)
     question = {
         "rename": f'Show "{shown}" as "{label}"? Nothing recorded changes.',
         "hide": f'Fold "{shown}" into Other? The total stays the same.',
@@ -668,7 +1056,7 @@ def names_plan(here, key, verb, label):
     return plan(
         pid,
         "ok",
-        [step(f"{verb} {key}", argv, undo=f"worldpoint {undo} {key}")],
+        [step(f"{verb} {shown}", argv, undo=names_undo(verb, key))],
         [NAMES_NOTE],
         question=question,
     )
@@ -689,9 +1077,9 @@ def backup_plan(here, dest):
     Nothing is planned for a folder that cannot be written to or is
     Worldpoint's own. The question comes first and carries the size; what
     the backup holds is one line beside it (`holds`). A named folder is
-    asked about as it really is, links followed, and the plan keeps it: the
-    command names no folder, so nothing typed after the yes can steer it
-    (M110)."""
+    asked about as it really is, links followed, and the plan keeps it
+    (M110). The command names it again and the backup takes no other: the
+    prompt the command meets shows the folder it writes into (M204)."""
     pid = "back-up-my-history"
     named = bool(dest)
     if named and os.path.isabs(dest):
@@ -704,7 +1092,8 @@ def backup_plan(here, dest):
     if size is None:
         return dict(plan(pid, "nothing", notes=[NOTHING_TO_BACK_UP]), holds="")
     backup.note_plan(dest, space.parse_now(None))
-    argv = [os.path.join(here, "bin", "worldpoint"), "backup", "--planned", "--json"]
+    script = os.path.join(here, "bin", "worldpoint")
+    argv = [script, "backup", "--planned", dest, "--json"]
     history = f"your Worldpoint history ({units.task_size(size)})"
     question = (f"Back up {history} to {dest}?{YES_OR_NO}" if named else
                 f"Back up {history} to the Backups folder in your home? Yes, or name "
@@ -763,7 +1152,7 @@ NOT_VIA_TRASH = (
     (("journalctl",), "logs", "Old system logs"),
     (("docker", "builder", "prune"), "downloads", "Docker's build cache"),
     (("docker", "image", "prune"), "downloads", "Unused Docker images"),
-    (("ollama", "rm"), "downloads", "Unused Ollama models"),
+    (("ollama", "rm"), "models", "Old Ollama models"),
 )
 # what is true of each kind afterwards: in a note about one thing, and in
 # the one sentence about all of them
@@ -773,6 +1162,9 @@ KIND_NOTE = {
     "packages": "{name}, cleared {when}, can be downloaded again if needed.",
     "logs": "{name}, cleared {when}, are gone; new ones keep being written.",
     "downloads": "{name}, cleared {when}, can be downloaded again.",
+    # a model made with `ollama create` has no registry behind it (M186)
+    "models": "{name}, cleared {when}, can be pulled again if they came from a "
+    "registry; one you made is gone.",
 }
 NOTHING_BACK = "There's nothing to bring back."
 NOTHING_CERTAIN = "There's nothing Worldpoint can bring back."
@@ -813,26 +1205,30 @@ def trash_entries():
         if not name.endswith(".trashinfo"):
             continue
         try:
-            with open(
-                os.path.join(info, name), encoding="utf-8", errors="replace"
-            ) as f:
+            with open(os.path.join(info, name), "rb") as f:
                 lines = f.read(8192).splitlines()
         except OSError:
             continue
-        came_from = next((x[5:] for x in lines if x.startswith("Path=")), "")
-        path = urllib.parse.unquote(came_from)
+        # the note's own name and the path in it are bytes, and a name need
+        # not be UTF-8 (M189): each is carried as it is, never through a
+        # codec, which refused the one and wrote the other with its bytes
+        # replaced
+        came_from = next((x[5:] for x in lines if x.startswith(b"Path=")), b"")
+        path = os.fsdecode(urllib.parse.unquote_to_bytes(came_from))
         if path.startswith("/"):
-            uri = "trash:///" + urllib.parse.quote(name[: -len(".trashinfo")])
-            when = next((x[13:] for x in lines if x.startswith("DeletionDate=")), "")
+            in_trash = os.fsencode(name[: -len(".trashinfo")])
+            uri = "trash:///" + urllib.parse.quote(in_trash)
+            when = next((x[13:] for x in lines if x.startswith(b"DeletionDate=")), b"")
             held.append({"path": path, "uri": uri, "deleted": deletion_time(when)})
     return held
 
 
-def deletion_time(text):
+def deletion_time(written):
     """A .trashinfo DeletionDate (local time, no zone) as seconds; None for
     one that is no date."""
     try:
-        return datetime.datetime.fromisoformat(text.strip()).timestamp()
+        text = written.decode("ascii").strip()
+        return datetime.datetime.fromisoformat(text).timestamp()
     except ValueError:
         return None
 
@@ -955,12 +1351,15 @@ def bring_back(now):
     something that comes back by itself, or, for a command Worldpoint does
     not know, something it cannot vouch for. `summary` names only what is
     really gone for good, each thing with when. Newest cleanup first; a
-    thing is planned once."""
+    thing is planned once. Under totals only it names no file, as every
+    other plan (M295): what went to the Trash or is in it is counted, and
+    one note says the setting is why."""
     pid = "bring-back-something-i-removed"
     entries, _ = space.read_cleanups()
     in_trash = trash_entries()
+    named = apps_store.detail_now() != apps_store.TOTALS
     held = None if in_trash is None else {e["path"]: e["uri"] for e in in_trash}
-    steps, gone, seen = [], Gone(), set()
+    steps, gone, seen, unnamed = [], Gone(), set(), 0
     for e in sorted(entries, key=lambda e: -e["t"]):
         when = when_said(e["t"], now)
         said = [command_words(c) for c in e["commands"]]
@@ -972,10 +1371,9 @@ def bring_back(now):
                 if "emptied" not in gone.kinds:
                     gone.add("emptied", EMPTIED.format(when=when, gone=GONE))
             elif trashed is not None:
-                for path in trashed:
-                    if path in seen:
-                        continue
-                    seen.add(path)
+                new = not_yet(trashed, seen)
+                unnamed += 0 if named else len(new)
+                for path in new if named else ():
                     cache = a_cache(path, e.get("categories") or ())
                     trashed_one(path, when, held, steps, gone, cache)
             elif (
@@ -996,18 +1394,28 @@ def bring_back(now):
                 gone.add("webapp", WEB_APP_GONE.format(name=words[1], when=when))
             elif known is not None:
                 gone.add(known[0], KIND_NOTE[known[0]].format(name=known[1], when=when))
-            else:
+            elif named:
                 gone.add("other", CANT_TELL.format(command=command, when=when))
-    more = still_in_trash(in_trash, seen, steps, now)
+            else:
+                # a command Worldpoint does not know may name a file
+                gone.add("other", CANT_TELL_REST)
+    more = still_in_trash(in_trash, seen, steps, now) if named else 0
+    unnamed += 0 if named else len(not_yet([e["path"] for e in in_trash or []], seen))
     notes = list(dict.fromkeys(gone.notes))
     if more:
         notes.append(MORE_IN_TRASH.format(count=more))
-    if not entries and not steps:
+    if unnamed:
+        notes.append(TOTALS_BACK)
+    if not entries and not steps and not unnamed:
         said = NOTHING_REMOVED if in_trash is not None else NO_RECORD_UNREAD
         return dict(plan(pid, "nothing", notes=[said]), summary=said)
-    summary = gone.sentence(nothing=not steps)
+    # "nothing to bring back" is not said of what was only left unnamed
+    summary = gone.sentence(nothing=not steps and not unnamed)
+    if unnamed:
+        summary = " ".join(part for part in (summary, TOTALS_BACK) if part)
     if not steps:
-        return dict(plan(pid, "nothing", notes=notes), summary=summary)
+        state = "totals-only" if unnamed else "nothing"
+        return dict(plan(pid, state, notes=notes), summary=summary)
     back = sum(1 for s in steps if not s["by_user"])
     again = len(steps) - back
     parts = []
@@ -1019,6 +1427,14 @@ def bring_back(now):
     question = asked[0].upper() + asked[1:] + YES_OR_NO
     doc = plan(pid, "ok", steps, [*notes, *([AUR_NOTE] if again else [])], question=question)  # fmt: skip
     return dict(doc, summary=summary)
+
+
+def not_yet(paths, seen):
+    """The paths no cleanup before this one named, each once, and from now
+    on seen: a thing is planned, or counted, once."""
+    new = [p for p in dict.fromkeys(paths) if p not in seen]
+    seen.update(new)
+    return new
 
 
 def still_in_trash(in_trash, seen, steps, now):
@@ -1077,13 +1493,11 @@ def trashed_one(path, when, held, steps, gone, cache=False):
 # own prompt, every time, so the yes is never only the prompt's wording.
 # A listing is allowed only in a form named here (None: one argument, any
 # value); one not named is asked about, which is the safe way to fail.
+# Only the forms a plan shows first are named (M225): the Trash's own
+# listing and pacman's facts of one package. A new one comes with its plan.
 LOOKS = (
-    ("du", "-sh", "--", None),
-    ("ls", "-l", "--", None),
     ("gio", "list", "trash://"),
     ("pacman", "-Qi", "--", None),
-    ("paccache", "-dk1"),
-    ("journalctl", "--disk-usage"),
 )
 # The two tasks that measure first (M102): the AI opens while the plan is
 # worked out, so what it may run unasked is fixed before the plan exists.
@@ -1098,19 +1512,85 @@ def only_looks(argv):
     )
 
 
+# What Claude Code reads as a rule's own signs. A word that holds one
+# cannot be held exactly by a rule, whoever named it: a file, an app, the
+# home folder or the state folder (M220).
+SIGNS = frozenset("(),*\n\r")
+# ... and in a Read rule, which is a pattern, these too
+PATTERN_SIGNS = SIGNS | frozenset("?[]\\")
+# a rule's own wildcard: any words in that place
+ANY = object()
+TASK_ID = re.compile(r"[a-z][a-z0-9-]*")
+
+
 def bash_rules(commands):
     """Each command as a rule that holds it exactly. One a rule could not
     hold exactly is left out: it then meets the AI's own approval."""
     lines = [shlex.join(c) for c in commands]
-    return [f"Bash({c})" for c in lines if not set(c) & set("(),*\n\r")]
+    return [f"Bash({c})" for c in lines if not set(c) & SIGNS]
 
 
-def receipt_rules(tool, pid, app=()):
+def own_rule(tool, *words):
+    """The one rule for Worldpoint's own command with these words, ANY
+    where the rule takes any. None when a word holds a sign a rule reads
+    as its own: the command is then asked about (M220)."""
+    if any(w is not ANY and set(w) & SIGNS for w in (tool, *words)):
+        return []
+    said = ["*" if w is ANY else shlex.quote(w) for w in (tool, *words)]
+    return [f"Bash({' '.join(said)})"]
+
+
+def read_rules(here, files):
+    """What an AI may read with no asking (M92): the skills, and each file
+    written for its task. A path a rule would read as a pattern is in no
+    rule (M220): reading it is then asked about."""
+    plain = [f for f in files if os.path.isabs(f) and not set(f) & PATTERN_SIGNS]
+    skills = os.path.join(here, "agents")
+    first = [] if set(skills) & PATTERN_SIGNS else [f"Read(/{skills}/**)"]
+    return [*first, *(f"Read(/{f})" for f in plain)]
+
+
+def handed_rules(here, words):
+    """The rules the menu script hands over beside a plan's own, each made
+    here and nowhere else (M220): `read FILE...`, `fit`, `ready FILE`,
+    `plan TASK`, `receipt TASK` (a task with no plan of its own: its two
+    commands, by their first words) and `receipt-start TASK`. Anything
+    else is no rule."""
+    tool = os.path.join(here, "bin", "worldpoint")
+    what, rest = (words[0] if words else ""), words[1:]
+    if what == "read":
+        return read_rules(here, rest)
+    if what == "fit" and not rest:
+        return own_rule(tool, "fit", ANY)
+    if what == "ready" and len(rest) == 1 and os.path.isabs(rest[0]):
+        return own_rule(tool, "ready", rest[0])
+    if len(rest) != 1 or not TASK_ID.fullmatch(rest[0]):
+        return []
+    if what == "plan":
+        return own_rule(tool, "plan", rest[0], ANY)
+    if what == "receipt":
+        return [*own_rule(tool, "receipt", rest[0], "start", "--json"),
+                *own_rule(tool, "receipt", rest[0], "--json", ANY)]  # fmt: skip
+    if what == "receipt-start":
+        return own_rule(tool, "receipt", rest[0], "start", ANY, "--json")
+    return []
+
+
+# a plan's mark as its start command names it
+MARK = re.escape(receipt.MARKED) + "[0-9a-f]{12}"
+
+
+def receipt_rules(tool, pid, words=None):
     """The receipt's two commands (the second also with the steps that
-    ran, or `none`): Worldpoint's own, writing only its own record."""
-    receipt = [tool, "receipt", pid]
-    rules = bash_rules([[*receipt, "start", *app, "--json"], [*receipt, "--json"]])
-    return [*rules, f"Bash({shlex.join([*receipt, '--json'])} *)"]
+    ran, or `none`): Worldpoint's own, writing only its own record.
+    `words`: what the plan's own start command names, its app and its
+    plan's mark (M206); with no plan made yet, any words, which the
+    receipt only compares."""
+    own = ["receipt", pid]
+    start = [ANY] if words is None else words
+    return [*own_rule(tool, *own, "start", *start, "--json"),
+            *own_rule(tool, *own, "--json"),
+            *own_rule(tool, *own, "--json", ANY)]  # fmt: skip
 
 
 def fixed_rules(pid, here):
@@ -1137,8 +1617,11 @@ def allow_rules(doc, here):
     before = (doc.get("receipt") or {}).get("before") or []
     start = [tool, "receipt", pid, "start"]
     own = pid in RECEIPTS and before[:4] == start and before[-1:] == ["--json"]
-    if own and len(before) <= 6:
-        rules += receipt_rules(tool, pid, before[4:-1])
+    # its plan's mark (M206), after its app where it has one: no other word
+    words = before[4:-1]
+    marked = len(words) in (1, 2) and re.fullmatch(MARK, words[-1]) is not None
+    if own and marked:
+        rules += receipt_rules(tool, pid, words)
     return list(dict.fromkeys(rules))
 
 
@@ -1154,6 +1637,9 @@ def main(argv=None):
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if argv[:1] == ["fixed"] and len(argv) == 2:
         print_rules(fixed_rules(argv[1], here))
+        return 0
+    if argv[:1] == ["rules"]:
+        print_rules(handed_rules(here, argv[1:]))
         return 0
     if argv == ["allow"]:
         # a plan on stdin: its allow rules, one a line
@@ -1196,14 +1682,17 @@ def main(argv=None):
         doc = names_plan(here, key, verb, label)
     if pid in RECEIPTS and doc["state"] == "ok":
         tool = [os.path.join(here, "bin", "worldpoint"), "receipt", pid]
-        before, after = [*tool, "start", *rest[:1], "--json"], [*tool, "--json"]
+        # the start names this plan (M206): the receipt works the plan out
+        # again, and must number its steps as this one does
+        mark = receipt.MARKED + receipt.plan_mark(doc)
+        before, after = [*tool, "start", *rest[:1], mark, "--json"], [*tool, "--json"]
         # `none`: what ends a receipt when nothing ran (a step the user
         # declined at their AI's own prompt did not run, M183)
         doc["receipt"] = {"before": before, "after": after,
                           "before_command": shlex.join(before),
                           "after_command": shlex.join(after),
                           "none_command": shlex.join([*after, "none"])}  # fmt: skip
-    print(json.dumps(doc, ensure_ascii=False))
+    print(filenames.json_text(doc))
     return 0
 
 

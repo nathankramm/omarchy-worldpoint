@@ -16,11 +16,11 @@ description: >
 Worldpoint's time is Active, by its one rule (rule 8 of the shared rules):
 
 > Each minute your laptop is awake goes to exactly one thing. If you used
-> the keyboard, mouse or touchpad in the last 5 minutes, it goes to the app
-> on screen. If not, to what was playing audio or video. Those two are
-> Active. If nothing was playing, to an agent that was working, or else to
-> the program keeping the laptop busy: the laptop on its own, kept in the
-> Ledger. Otherwise it is Idle.
+> the keyboard, mouse or touchpad, pauses under 5 minutes included, it goes
+> to the app on screen. If not, to what was playing audio or video. Those
+> two are Active. If nothing was playing, to an agent that was working, or
+> else to the program keeping the laptop busy: the laptop on its own, kept
+> in the Ledger. Otherwise it is Idle.
 
 An agent's minutes are the laptop on its own: never in the card's time,
 every one kept in the Ledger. You say how much each agent worked.
@@ -40,18 +40,26 @@ files, one for each of these:
 <plugin>/bin/worldpoint json ledger year
 ```
 
-Each is one period: `agents`, every agent that worked in it, most first,
-each with its `name`, `worked_text` (the minutes the rule gave it) and
-`busy_text` (the busy minutes of the programs it started; "none" when it
-started none); `agents_worked_text` and `agents_busy_text`, what those
-lists add up to as shown; `agents_note`, said when no agent worked;
-`lines`, the period's accounting, each with its `name` and `text` ("agents"
-and "busy" are the whole of both, every program's busy time included);
-`note` and `state`.
+Each is one period: `agents`, every agent the rule gave a minute in it,
+most worked first, each with its `name`, `worked_text` (the minutes the
+rule gave it; "none" when only the programs it started got any) and
+`busy_text` (the busy minutes the rule gave the programs it started;
+"none" when they got none); `agents_worked_text` and `agents_busy_text`,
+what those lists add up to as shown; `agents_beside`, the names of the
+agents that worked in the period only while the user was at the laptop or
+something was playing, so the rule gave them no minute; `agents_note`, said
+when no agent is listed or when the list leaves days out; `lines`, the
+period's accounting, each with its `name` and `text` ("agents" and "busy"
+are the whole of both, every program's busy time included); `note` and
+`state`.
+
+The worked times are parts of the "agents" line: with no app hidden and no
+day left out they add up to it. No minute is counted for two agents.
 
 For another period, the same command with its date after it prints it:
 `json ledger week 2026-11-24`, `json ledger year 2025`. These commands only
-print; they are the only ones this task runs.
+print. They are the only ones this task runs, and only for a period the
+files do not hold (rule 3 of the shared rules).
 
 ## Its own rules
 
@@ -66,8 +74,12 @@ print; they are the only ones this task runs.
 5. **Only the minutes the laptop was on its own.** A minute the user was
    at the laptop, or something was playing, went to that by the rule
    above, even while an agent worked: say so if the user asks why an
-   agent's time looks short.
-6. **Say `agents_note` or the `note` when there is one.**
+   agent's time looks short. When two agents worked in one minute, it went
+   to the one that worked last.
+6. **Name the agents in `agents_beside`, with no time.** They worked only
+   while the user was at the laptop or something was playing; the figures
+   hold no time for them, so give none.
+7. **Say `agents_note` or the `note` when there is one.**
 
 ## Answer
 

@@ -14,10 +14,12 @@ a folder's name. So the AI may run this command with any path, and this
 command checks it: a file in Downloads must be one the last scan offered,
 the plan's own list, word for word (M108: Claude Code lets a read-only
 `$(…)` through such a rule, so a file's name could rewrite the path), and
-its real path, every link followed, must lie inside the Downloads folder; a
+its real path, every link followed, must lie inside the Downloads folder,
+with no link below that folder (M219); a
 cache folder must be exactly one the apps join gives that app, or for Free
 up space one the last scan offered from its cache rows, word for word, with
-no link on the way; and none may touch a protected path. Only then is
+no link on the way; none may touch a protected path, and an app's cache
+folder in ~/.config waits until the app is closed (M221). Only then is
 it moved to the Trash, from where it can be restored. Never a hard delete,
 never the folder itself, never the Trash emptied.
 """
@@ -34,7 +36,10 @@ sys.dont_write_bytecode = True
 
 import apps_store
 import categories
+import devcaches
 import disk_space as space
+import mounts
+import standins
 import userdirs
 
 SCHEMA = 1
@@ -47,6 +52,8 @@ NOT_SCANNED = "That is not a cache folder the last scan offered: nothing was mov
 # the scan's rows whose folders Free up space may move (run 7e, item 30)
 CACHE_ROWS = ("app-caches", "electron-caches", "aur-cache")
 PROTECTED = "That is a path you protected: nothing was moved."
+MOUNTED = "That holds a mounted disk: nothing was moved."
+RUNNING = "Its app is running, so nothing was moved: close the app first."
 GONE = "That is not there any more: nothing was moved."
 FAILED = "The Trash did not take it: nothing was moved."
 USAGE = "usage: worldpoint move-to-trash downloads PATH | cache APP PATH | scanned PATH"
@@ -76,15 +83,20 @@ def offered_downloads():
 
 
 def downloads_target(path):
-    """The real path to move from Downloads, or (None, why)."""
+    """The real path to move from Downloads, or (None, why). The Downloads
+    folder itself may be a link (another disk); nothing below it may be
+    (M219): the scan offers files, never links, and a name that has become
+    a link since would send the file it leads to to the Trash."""
     home = os.path.expanduser("~")
     top = userdirs.resolve(home, "DOWNLOAD")
     if not top or not os.path.isabs(path) or os.path.normpath(path) != path:
         return None, NOT_INSIDE
-    real = os.path.realpath(path)
-    if not inside(real, os.path.realpath(top)):
+    real, real_top = os.path.realpath(path), os.path.realpath(top)
+    if not inside(real, real_top):
         return None, NOT_INSIDE
     if path not in offered_downloads():
+        return None, NOT_OFFERED
+    if not inside(path, top) or real != os.path.join(real_top, os.path.relpath(path, top)):  # fmt: skip
         return None, NOT_OFFERED
     return real, ""
 
@@ -125,19 +137,40 @@ def offered_caches():
     return out
 
 
+def its_own(path):
+    """Whether `path` is plain, absolute and its own real path: no link
+    anywhere on the way."""
+    plain = isinstance(path, str) and os.path.isabs(path)
+    return plain and os.path.normpath(path) == path and os.path.realpath(path) == path
+
+
+def in_reach(row, path):
+    """Whether the move for Free up space could take this folder of the
+    scan's row `row`: what the plan asks before it lists a move, so it
+    lists none that `scanned_target` refuses (M207)."""
+    return row in CACHE_ROWS and its_own(path)
+
+
 def scanned_target(path):
     """The cache folder to move for Free up space, or (None, why): one the
     last scan offered, word for word, in ~/.cache or ~/.config, whose real
     path is the path itself (no link anywhere on the way)."""
     home = os.path.realpath(os.path.expanduser("~"))
     tops = (os.path.join(home, ".cache"), os.path.join(home, ".config"))
-    if not isinstance(path, str) or not os.path.isabs(path):
-        return None, NOT_SCANNED
-    if os.path.normpath(path) != path or os.path.realpath(path) != path:
+    if not its_own(path):
         return None, NOT_SCANNED
     if not any(inside(path, top) for top in tops) or path not in offered_caches():
         return None, NOT_SCANNED
     return path, ""
+
+
+def app_runs(target):
+    """Whether `target` is a cache folder in ~/.config whose app is running
+    now, by the scan's own test (devcaches.running). Such caches are offered
+    only while the app is closed (D134): a plan says to close it first, and
+    the move holds it to that (M221)."""
+    config = os.path.join(os.path.realpath(os.path.expanduser("~")), ".config")
+    return inside(target, config) and devcaches.running(os.path.dirname(target))
 
 
 def take(kind, words):
@@ -154,6 +187,12 @@ def take(kind, words):
         return say("refused", why, 2)
     if categories.touches(target, space.protected_paths()):
         return say("refused", PROTECTED, 2)
+    # the Trash would take a disk mounted in it along, and emptying the
+    # Trash would delete what is on that disk (M209)
+    if mounts.held_in(target, mounts.read()):
+        return say("refused", MOUNTED, 2)
+    if kind != "downloads" and app_runs(target):
+        return say("refused", RUNNING, 2)
     if not os.path.lexists(target):
         return say("gone", GONE, 1)
     try:
@@ -171,6 +210,8 @@ def main(argv=None):
     if not argv:
         print(USAGE, file=sys.stderr)
         return 2
+    if standins.refuses("move anything to the Trash"):
+        return 3
     return take(argv[0], argv[1:])
 
 

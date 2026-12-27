@@ -17,11 +17,11 @@ description: >
 Worldpoint's ledger follows its one rule (rule 8 of the shared rules):
 
 > Each minute your laptop is awake goes to exactly one thing. If you used
-> the keyboard, mouse or touchpad in the last 5 minutes, it goes to the app
-> on screen. If not, to what was playing audio or video. Those two are
-> Active. If nothing was playing, to an agent that was working, or else to
-> the program keeping the laptop busy: the laptop on its own, kept in the
-> Ledger. Otherwise it is Idle.
+> the keyboard, mouse or touchpad, pauses under 5 minutes included, it goes
+> to the app on screen. If not, to what was playing audio or video. Those
+> two are Active. If nothing was playing, to an agent that was working, or
+> else to the program keeping the laptop busy: the laptop on its own, kept
+> in the Ledger. Otherwise it is Idle.
 
 You say what it recorded.
 
@@ -51,7 +51,8 @@ with its `name` and `text`; `stretches`, the day as it went, each with its
 
 For another period, the same command with its date after it prints it:
 `json ledger day 2026-11-24`, `json ledger-hours 2026-11-24`. These commands
-only print; they are the only ones this task runs.
+only print. They are the only ones this task runs, and only for a period
+the files do not hold (rule 3 of the shared rules).
 
 ## Its own rules
 

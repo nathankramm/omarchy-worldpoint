@@ -5,11 +5,17 @@ The tracker (qml/TimeService.qml) keeps 365 days in history.json, which it rewri
 every few seconds. Days that roll out of that window are handed to this script,
 once, as ONE line of JSON on stdin:
 
-    {"dir": "<archive dir>", "days": {"YYYY-MM-DD": {"total": ms, "apps": {...}, "hours": [24 x ms]}}}
+    {"dir": "<archive dir>", "days": {"YYYY-MM-DD": {"total": ms, "apps": {...}, "hours": [24 x ms],
+                                                   "ledger": {...}}}}
 
 and merged into <dir>/<year>.json:
 
-    {"schema": 1, "days": {"YYYY-MM-DD": {"total": ms, "apps": {...}}}}
+    {"schema": 1, "days": {"YYYY-MM-DD": {"total": ms, "apps": {...}, "hours"?, "ledger"?}}}
+
+A day goes with its ledger block (M244): Awake, Idle, on its own and each
+app's open and worked time are there and nowhere else in the record. A day
+with no Active time is a day all the same when its block accounts for time:
+the laptop slept through it, or only an agent worked.
 
 Rules (the tracker removes a day from history.json only after this confirms it):
 - a day is REPLACED, never added to, so running twice with the same day changes
@@ -36,6 +42,13 @@ import secrets
 import stat
 import sys
 import time
+
+# Run as `python3 -I` the script's folder is not on sys.path (Worldpoint M11).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# Never write __pycache__ into the plugin folder (docs/space-decisions.md D39).
+sys.dont_write_bytecode = True
+
+import standins
 
 DAY_KEY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -65,9 +78,27 @@ def clean_hours(h):
     return [int(v) for v in h]
 
 
+def clean_ledger(block):
+    """A day's ledger block, carried whole as the tick derived it: the engine
+    cleans what it reads (ledger_view.clean_block), and a field a later
+    version adds goes with the rest. None for what is no block: not an
+    object, or one whose awake and asleep time are not whole numbers that
+    account for some time."""
+    if not isinstance(block, dict):
+        return None
+    spans = [block.get("awake"), block.get("asleep")]
+    if not all(
+        isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in spans
+    ):
+        return None
+    return block if sum(spans) > 0 else None
+
+
 def clean_day(rec):
-    """{"total": int, "apps": {str: int}, "hours"?: [24 x int]} or None: what a
-    tracked day can hold. Hours are kept when well-formed (TD42)."""
+    """{"total": int, "apps": {str: int}, "hours"?: [24 x int], "ledger"?} or
+    None: what a tracked day can hold. Hours are kept when well-formed
+    (TD42), and so is the ledger block (M244), with which a day of no
+    Active time is still a day."""
     if not isinstance(rec, dict):
         return None
     apps = {}
@@ -77,12 +108,15 @@ def clean_day(rec):
     total = rec.get("total")
     total = int(total) if isinstance(total, (int, float)) and total > 0 else 0
     total = max(total, sum(apps.values()))
-    if total <= 0:
+    ledger = clean_ledger(rec.get("ledger"))
+    if total <= 0 and ledger is None:
         return None
     day = {"total": total, "apps": apps}
     hours = clean_hours(rec.get("hours"))
     if hours is not None:
         day["hours"] = hours
+    if ledger is not None:
+        day["ledger"] = ledger
     return day
 
 
@@ -175,6 +209,13 @@ def main():
         print(f"archive_days: bad request: {e}", file=sys.stderr)
         print(json.dumps({"archived": []}))
         return 2
+    # the archive is a folder of the Time half's: never the real one under
+    # the test suite (M282). Nothing is confirmed, so the tracker keeps it
+    if standins.refuses(
+        "archive days", directory, os.path.dirname(directory.rstrip("/"))
+    ):
+        print(json.dumps({"archived": []}))
+        return 3
     written, ok = archive(directory, days)
     print(json.dumps({"archived": written}))
     return 0 if ok else 1

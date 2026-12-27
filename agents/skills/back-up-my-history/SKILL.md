@@ -48,8 +48,9 @@ of the folder it planned:
 The plan's `state` is `ok` when the backup can be written. Then `question`
 is the one question to ask, in Worldpoint's words; `holds` says in one
 line what the backup holds; and `steps` holds one step: its `command`, the
-exact line to run. The command names no folder: it backs up into the folder
-the last plan named. `notes` is what to tell the user.
+exact line to run. The command names the folder, and Worldpoint takes no
+other: it backs up only into the folder the last plan named. `notes` is
+what to tell the user.
 
 If the user names another folder in answer, this plans it again, once.
 `FOLDER` is its full path, as one word, and it must be there already:
@@ -78,8 +79,9 @@ says and stop. Ask nothing: there is nothing to say yes to.
 4. **If you cannot stop and ask** before running a command, run none: show
    the plan's commands and let the user run them.
 5. **Say what the command said:** its `text`, as it is. It names the file.
-6. **Restoring is not this task.** It is not switched on yet; say so if
-   asked, and that the backup keeps until it is.
+6. **Restoring is not this task.** The user restores from the card: Ask ›
+   Worldpoint › Restore my history from a backup. Say so if asked, and
+   never run a restore yourself.
 
 ## Answer
 

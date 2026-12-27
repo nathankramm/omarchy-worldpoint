@@ -32,8 +32,17 @@ URL_HOST_RE = re.compile(r"https?://([^/\s\"'?#$]+)", re.IGNORECASE)
 HANDLER_RE = re.compile(r"^omarchy-webapp-handler-[A-Za-z0-9._-]+\Z")
 IPV4_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){3}\Z")
 RAW_WORD_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*\Z")
-# a file's name as a terminal runs it: deploy.sh, a.out, TUI.float
+# one word with a dot in it: a file's name (deploy.sh, a.out) or a
+# window's own name for itself (Launcher.exe, Paintr-2.10)
 FILE_WORD_RE = re.compile(r"^[A-Za-z0-9_+-][A-Za-z0-9._+-]*\Z")
+# M252: what such a word must end in to be a file a terminal runs by its
+# name, a script or a built program; and the two classes Omarchy gives a
+# terminal window itself. Any other is a window nothing names: "Terminal"
+# for every word with a dot put a Wine window's time in the Terminal row.
+RUN_ENDINGS = frozenset(
+    ["sh", "bash", "zsh", "fish", "py", "pl", "rb", "lua", "js", "php", "out", "bin", "run"]
+)  # fmt: skip
+OMARCHY_TERMINALS = frozenset(["TUI.float", "TUI.tile"])
 OMARCHY_TUI = "org.omarchy."
 
 HANDLER_MAX_BYTES = 64 * 1024
@@ -83,7 +92,8 @@ GENERIC_PARTS = frozenset(
     ["desktop", "app", "application", "client", "linux", "gui", "main", "electron"]
 )
 # what a two-part window id starts with (org.quickshell); any other word
-# with a dot in it is a file run in a terminal (deploy.sh, a.out)
+# with a dot in it is a file run in a terminal (deploy.sh, a.out) or a
+# window's own name for itself (M252)
 ID_HEADS = frozenset(
     ["org", "com", "net", "io", "dev", "app", "ai", "me", "md", "im", "co",
      "de", "uk", "fr", "nl", "eu", "us", "ca", "ch", "se", "xyz"]
@@ -410,17 +420,28 @@ def omarchy_command(key):
     return ""
 
 
+def runs_by_name(key):
+    """Whether a word with a dot is a file a terminal runs by its name
+    (M252): a script's or a built program's ending, or one of Omarchy's
+    own two classes for a terminal window."""
+    return key in OMARCHY_TERMINALS or key.rpartition(".")[2].lower() in RUN_ENDINGS
+
+
 def plain_word(key, dirs):
     """(label, source) for a key that is one bare word nothing names. A
     two-part window id is cleaned; any other plain word with a dot is a
-    file run in a terminal; a word with a capital or a space is already a name (a
-    window's class, a game's title: commands are lower case); a command
-    this machine can run was typed in a terminal; any other raw word is a
-    window nothing names, and is cleaned."""
+    file run in a terminal when its ending says so or the PATH can run it
+    (M252), else a window nothing names, cleaned; a word with a capital or
+    a space is already a name (a window's class, a game's title: commands
+    are lower case); a command this machine can run was typed in a
+    terminal; any other raw word is a window nothing names, and is
+    cleaned."""
     if is_window_id(key):
         return id_name(key) or UNNAMED, "cleaned"
     if "." in key and FILE_WORD_RE.match(key):
-        return TERMINAL, "terminal"
+        if runs_by_name(key) or (RAW_WORD_RE.match(key) and find_command(key, dirs)):
+            return TERMINAL, "terminal"
+        return words_of(key) or UNNAMED, "cleaned"
     if not RAW_WORD_RE.match(key):
         return key, "kept"
     if find_command(key, dirs):

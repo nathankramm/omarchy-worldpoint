@@ -19,8 +19,8 @@ history.json, which Worldpoint never reads again:
   is renamed with them;
 - the first day's old part: a copy of the ledger's `before` (0.9.5), or, for
   an update with no ledger yet, the day's record as the older tracker left
-  it, which the tracker then drops. The first day's record is made again from
-  the ledger alone (`records`).
+  it (in a history of its schema, M294), which the tracker then drops. The
+  first day's record is made again from the ledger alone (`records`).
 
 Every file is written whole (a temp file, fsync, a rename, fsync of the
 folder), 0600 in 0700 folders, never through a link. receipt.json lists
@@ -88,11 +88,16 @@ def data_dir():
 
 
 def first_ledger_day(directory, today):
-    """The date of the earliest file in ledger/, or today when there is none."""
+    """The date of the earliest file in ledger/, or today when there is
+    none. Only a folder that is not there means none (M248): one that is
+    there and cannot be listed stops the step, or every day before today,
+    the Ledger's own among them, would be set aside for good."""
     try:
         names = os.listdir(os.path.join(directory, "ledger"))
-    except OSError:
+    except FileNotFoundError:
         names = []
+    except OSError as e:
+        raise Stop("the ledger folder cannot be read") from e
     days = sorted(
         n[:-5] for n in names if n.endswith(".json") and archive_days.is_day_key(n[:-5])
     )
@@ -272,7 +277,7 @@ def plan(directory, today):
     rec = days.get(first)
     if doc is not None and isinstance(doc.get("before"), dict) and doc["before"]:
         out["old"], out["old_from"] = doc["before"], "ledger"
-    elif doc is None and isinstance(rec, dict) and "ledger" not in rec:
+    elif doc is None and older_tracker_s(schema, rec):
         out["old"], out["old_from"] = rec, "history.json"
     if doc is not None and mixed(rec):
         out["record"] = minute_ledger.record_of_doc(doc)
@@ -281,6 +286,18 @@ def plan(directory, today):
         os.path.join(directory, "archive", "preferred-days.json")
     )
     return out
+
+
+def older_tracker_s(schema, rec):
+    """Whether the first day's record is what a tracker from before the
+    ledger left (M294): one with no ledger block, in a history that
+    tracker wrote last. The ledger and schema 2 came together, and a
+    tracker with the ledger keeps its own count of today in the file, with
+    no block yet, until the ledger's first answer: that count is no older
+    tracker's, however often it starts before the ledger writes a file."""
+    if not isinstance(rec, dict) or "ledger" in rec:
+        return False
+    return schema < HISTORY_SCHEMA
 
 
 def mixed(rec):
@@ -492,6 +509,15 @@ def failed(why, first):
             "notice": NOTICE, "why": why}  # fmt: skip
 
 
+def known_first_day(directory, today):
+    """The first day for an answer that failed: none when that is what
+    could not be read."""
+    try:
+        return first_ledger_day(directory, today)
+    except Stop:
+        return ""
+
+
 def today_key(given):
     if given and os.environ.get("WORLDPOINT_TESTING") == "1":
         return given
@@ -511,10 +537,10 @@ def main(argv=None):
     try:
         doc = set_aside(directory, today)
     except Stop as e:
-        doc = failed(str(e), first_ledger_day(directory, today))
+        doc = failed(str(e), known_first_day(directory, today))
     except OSError as e:
         doc = failed(
-            f"a write failed ({e.strerror})", first_ledger_day(directory, today)
+            f"a write failed ({e.strerror})", known_first_day(directory, today)
         )
     print(json.dumps(doc, separators=(",", ":")))
     return 0

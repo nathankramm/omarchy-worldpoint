@@ -131,6 +131,49 @@ function acceptCard(prev, raw) {
   return { card: prev || null, ok: false, error: error }
 }
 
+// M253: the Time half says when it has stopped. The card on show is the
+// last good one (acceptCard), so runs that print none leave it standing
+// with nothing to say it is old; ticks with no answer leave today's
+// figures at the last answer's; a save that failed was only in the log.
+// Three in a row of any of them is said: one is a busy moment.
+// - "unsaved": three saves in a row failed. First, card or not: what is
+//   not saved is lost if the shell stops.
+// - "stuck": there is a card, and three runs in a row gave none, or the
+//   ledger has answered in this shell (today is the ledger's from then
+//   on, withLedger) and three ticks in a row have not. Before its first
+//   answer the tracker's own count carries the card: nothing is stuck.
+// A count that is no number says nothing: a Service kept loaded from
+// before an update has none.
+var TROUBLE_AFTER = 3
+function inARow(count) {
+  return typeof count === "number" && count >= TROUBLE_AFTER
+}
+function timeTrouble(
+  hasCard,
+  engineFailures,
+  ledgerRan,
+  ledgerFailures,
+  savesFailed,
+) {
+  if (inARow(savesFailed)) return "unsaved"
+  if (hasCard !== true) return ""
+  if (inARow(engineFailures)) return "stuck"
+  return ledgerRan === true && inARow(ledgerFailures) ? "stuck" : ""
+}
+
+// The one line for each, where the Time card's notices stand. Only the
+// tracker knows them (no run is left to say so), so the words are its
+// own, like FRESH_NOTICE.
+var TROUBLE_LINES = {
+  stuck: "Screen time isn't updating",
+  unsaved: "Not saving history right now",
+}
+function troubleLine(kind) {
+  return Object.prototype.hasOwnProperty.call(TROUBLE_LINES, kind)
+    ? TROUBLE_LINES[kind]
+    : ""
+}
+
 // Distinct app keys stored across days ({ key: { apps } }), for the status IPC.
 function storedKeyCount(days) {
   var seen = {}
@@ -268,8 +311,12 @@ function sanitizeDay(d) {
       continue
     }
     var ms = Number(apps[app])
-    if (isFinite(ms) && ms >= 0) cleanApps[app] = ms
-    else appsChanged = true
+    if (isFinite(ms) && ms >= 0) {
+      cleanApps[app] = ms
+      // M251: text that reads as a number is written as that number. Left
+      // in a day called clean, every span was joined onto it as text
+      if (ms !== apps[app]) appsChanged = true
+    } else appsChanged = true
   }
   // TD42: hours are optional; malformed ones are dropped (the day stays valid)
   var hoursOk = d.hours === undefined || hoursArray(d.hours) !== null
@@ -404,6 +451,42 @@ function historyWriteBlock(doc) {
       ")"
     )
   return ""
+}
+
+// M203: whether a history.json that Quickshell says it loaded is one its
+// JsonAdapter took nothing of. The adapter only warns at text it cannot
+// take (no JSON, a file cut short, a byte that is no UTF-8, no object) and
+// stays empty, so the first save would replace the file. `held`: the
+// adapter's sections after the load. Judged by what the adapter holds,
+// never by JSON.parse alone: the two parsers differ (Qt takes a
+// byte-order mark and refuses a bad byte that text() has already
+// replaced). A blank file, or an object with nothing in its sections, has
+// nothing to lose.
+function historyNotTaken(text, held) {
+  for (var i = 0; i < (held || []).length; i++) {
+    if (!nothingIn(held[i])) return false
+  }
+  var s = String(text === undefined || text === null ? "" : text)
+  if (s.charCodeAt(0) === 0xfeff) s = s.slice(1)
+  if (s.trim() === "") return false
+  var doc = parseHistoryText(s)
+  if (doc === null) return true
+  return !(
+    nothingIn(doc.days) &&
+    nothingIn(doc.months) &&
+    nothingIn(doc.years) &&
+    nothingIn(doc.ext)
+  )
+}
+
+// undefined, null, {} or []: a section with nothing in it
+function nothingIn(v) {
+  if (v === undefined || v === null) return true
+  if (typeof v !== "object") return false
+  for (var k in v) {
+    if (Object.prototype.hasOwnProperty.call(v, k)) return false
+  }
+  return true
 }
 
 // Schema `from` -> HISTORY_SCHEMA, one pure step per version.
@@ -552,6 +635,46 @@ function frontDeltas(prev, cur) {
   return out
 }
 
+// M246: whether what a hand-over holds was seen in a paused stretch, by
+// the tick's own rule (minute_ledger.seen_paused; both are held to
+// tests/fixtures/pause_rule.json). `pause` is pause.json's document, `inp` the tick
+// input a stopping shell leaves: what it saw since its last tick, which the
+// next shell's tick puts in the minute it stopped in (the one before, for a
+// tick still out). Pause on in any of that time, and that tick keeps none
+// of it.
+function seenPaused(pause, inp) {
+  var kinds = { number: true, boolean: true }
+  if (!pause || !kinds[typeof pause.since]) return false
+  if (!inp || typeof inp.at !== "number") return false
+  var minute = Math.floor(inp.at / 60000) * 60
+  if (inp.stopped !== true) minute -= 60
+  var last = inp.state && inp.state.last ? Number(inp.state.last.wall) : NaN
+  var from = last < minute ? last : minute
+  if (!(Number(pause.since) < minute + 60)) return false
+  return !kinds[typeof pause.until] || Number(pause.until) > from
+}
+
+// M246: the hand-over a stopping shell writes: the tick input it would
+// have sent next (`text`), with nothing it saw of a paused stretch. While
+// paused only that is kept, and the hand-over stays on disk after use.
+// `pauseText` is pause.json as it is at the stop ("" when there is none).
+function handOver(text, pauseText) {
+  var pause = null
+  var inp = null
+  try {
+    pause = JSON.parse(pauseText)
+    inp = JSON.parse(text)
+  } catch (e) {
+    return text
+  }
+  if (!seenPaused(pause, inp)) return text
+  inp.front = {}
+  inp.playing = {}
+  inp.open = []
+  inp.steam = []
+  return JSON.stringify(inp)
+}
+
 // Milliseconds to half a second past the next wall-clock minute: the
 // ledger's tick runs once a minute, just after it turns.
 function msToNextMinute(now) {
@@ -583,29 +706,28 @@ function openKeys(appIds, ignored, seen) {
   return Object.keys(keys).sort()
 }
 
-// A Steam game's windows (M165), every one the compositor lists: [class,
-// title] pairs, added to the ones already seen this minute, one per pair. The
-// tick names each as the game in front is named (its manifest's title, else
-// its window's), so a game is open whenever it has a window, not only in
-// front. A raw id that is ignored is left out here; the name, by the tick.
-// `windows`: [{appId, title}].
-function steamWindows(windows, ignored, seen) {
+// A Steam game's windows (M165), every one the compositor lists, by id alone:
+// [id, ""] pairs, added to the ones already seen this minute, one per id. The
+// tick names each as the game in front is named (its manifest's name, else
+// the id), so a game is open whenever it has a window, not only in front. The
+// second place stays empty: it held the window's title, which is never read
+// (M198), and the pair is the form the tick has always taken. A raw id that
+// is ignored is left out here; the name, by the tick.
+function steamWindows(appIds, ignored, seen) {
   var out = []
   var have = Object.create(null)
   var i
-  function add(cls, title) {
-    var id = cls + "\n" + title
-    if (have[id]) return
-    have[id] = true
-    out.push([cls, title])
+  function add(cls) {
+    if (have[cls]) return
+    have[cls] = true
+    out.push([cls, ""])
   }
-  for (i = 0; seen && i < seen.length; i++) add(seen[i][0], seen[i][1])
-  for (i = 0; windows && i < windows.length; i++) {
-    var w = windows[i]
-    var cls = w && w.appId ? String(w.appId) : ""
+  for (i = 0; seen && i < seen.length; i++) add(String(seen[i][0]))
+  for (i = 0; appIds && i < appIds.length; i++) {
+    var cls = appIds[i] ? String(appIds[i]) : ""
     if (cls.toLowerCase().indexOf("steam_app_") !== 0) continue
     if (isIgnoredApp(cls, ignored || [])) continue
-    add(cls, w.title ? String(w.title) : "")
+    add(cls)
   }
   return out.sort()
 }
@@ -617,6 +739,44 @@ function modelValues(model) {
   if (Array.isArray(model)) return model
   var values = model.values
   return values && typeof values.length === "number" ? values : []
+}
+
+// The watcher's line: "true" or "false", then when its round began, in
+// microseconds (M289). Whether the session is locked by it, or null for a
+// round that began before the bar's last word (`barWordAt`, ms; 0 for
+// none): that round read the lock before the bar spoke, so it is the
+// older word whenever it arrives, and is not taken. Only a round begun
+// within STALE_ROUND_MS before the bar's word is left out: no round is
+// out for longer, and a clock set back must not silence the watcher, the
+// one source for another locker. A line with no time is taken as it is.
+var STALE_ROUND_MS = 10000
+function watcherWord(line, barWordAt) {
+  var parts = String(line).trim().split(/\s+/)
+  var began = Number(parts[1]) / 1000
+  var bar = Number(barWordAt) || 0
+  if (
+    parts.length > 1 &&
+    began > 0 &&
+    bar > began &&
+    bar - began < STALE_ROUND_MS
+  )
+    return null
+  return parts[0] === "true"
+}
+
+// The screensaver's own window is among the windows: the tracker's sign
+// that the screensaver is up where the shell's idle service is out of a
+// plugin's reach (Omarchy starts it as org.omarchy.screensaver). Read
+// through modelValues (M254): the scan took the model for a list, whose
+// `length` a model does not have, and was never true on a real session.
+function screensaverUp(model) {
+  var list = modelValues(model)
+  for (var i = 0; i < list.length; i++) {
+    var id = list[i] && list[i].appId
+    if (id && String(id).toLowerCase() === "org.omarchy.screensaver")
+      return true
+  }
+  return false
 }
 
 function playingNow(prev, players, now) {
@@ -667,6 +827,22 @@ function keepRecords(records, fresh, todayKey) {
       if (isDayKey(k) && k >= floor && isPlainObject(all[i][k]))
         out[k] = all[i][k]
     }
+  }
+  return out
+}
+
+// The records history.json takes (M8, M202). A tick's answer says when
+// they are worth a write (`asked`: a run closed or was checkpointed, an
+// app's time changed, a day was derived again); until then the file keeps
+// the ones it took last, so a minute that only adds an idle minute writes
+// nothing. A day with no record taken yet is taken at once (a shell's
+// first answer, a day's first): never an empty day in its place.
+function recordsToSave(saved, live, asked) {
+  if (asked || !isPlainObject(saved)) return live
+  var out = {}
+  for (var k in live || {}) {
+    if (!Object.prototype.hasOwnProperty.call(live, k)) continue
+    out[k] = isPlainObject(saved[k]) ? saved[k] : live[k]
   }
   return out
 }
@@ -784,6 +960,9 @@ if (typeof module !== "undefined" && module && module.exports) {
     isIgnoredApp: isIgnoredApp,
     applyNamesFile: applyNamesFile,
     acceptCard: acceptCard,
+    TROUBLE_AFTER: TROUBLE_AFTER,
+    timeTrouble: timeTrouble,
+    troubleLine: troubleLine,
     storedKeyCount: storedKeyCount,
     CARD_SCHEMA: CARD_SCHEMA,
     isDayKey: isDayKey,
@@ -797,6 +976,7 @@ if (typeof module !== "undefined" && module && module.exports) {
     HISTORY_SCHEMA: HISTORY_SCHEMA,
     parseHistoryText: parseHistoryText,
     historyWriteBlock: historyWriteBlock,
+    historyNotTaken: historyNotTaken,
     migrateHistory: migrateHistory,
     hoursArray: hoursArray,
     prevKey: prevKey,
@@ -809,11 +989,16 @@ if (typeof module !== "undefined" && module && module.exports) {
     frontNow: frontNow,
     frontDeltas: frontDeltas,
     msToNextMinute: msToNextMinute,
+    seenPaused: seenPaused,
+    handOver: handOver,
     playingNow: playingNow,
     openKeys: openKeys,
     steamWindows: steamWindows,
     modelValues: modelValues,
+    watcherWord: watcherWord,
+    screensaverUp: screensaverUp,
     withLedger: withLedger,
+    recordsToSave: recordsToSave,
     keepRecords: keepRecords,
     takeOlder: takeOlder,
     FRESH_NOTICE: FRESH_NOTICE,
