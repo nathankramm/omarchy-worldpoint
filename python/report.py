@@ -40,9 +40,8 @@ METHOD = (
     "median slope is added to the slope and its range"
 )
 MEASURE_FIRST = [categories.SNAPPER_LIST, ["sudo", "btrfs", "filesystem", "usage", "/"]]
-MEASURE_SNAPSHOTS = categories.SNAPSHOT_COMPSIZE
-# Without compsize: each snapshot's own bytes, exactly what deleting that one
-# alone frees; never a total (data the snapshots share is in none of them).
+# Each snapshot's own bytes, exactly what deleting that one alone frees;
+# never a total (data the snapshots share is in none of them).
 EACH_SNAPSHOT = ["sudo", "sh", "-c", "btrfs filesystem du -s /.snapshots/*/snapshot"]
 PLUGIN = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENGINE = os.path.join(PLUGIN, "python", "disk_space.py")
@@ -149,6 +148,8 @@ def candidates(cats, led=None, layout=None):
         gid = "other" if failed else views.group_of(c) or "other"
         row = measured_only(c)
         row["reading"] = shown.get(c["id"]) if row["reclaimable"] is not None else None
+        if c["id"] == "snapshots":
+            snapshots_said(row)
         if layout is not None:
             for item in row["items"]:
                 if item.get("path"):
@@ -158,6 +159,40 @@ def candidates(cats, led=None, layout=None):
         # measured first, biggest first; unmeasured after, in scan order
         g.sort(key=lambda c: (c["reclaimable"] is None, -(c["reclaimable"] or 0)))
     return groups
+
+
+def snapshots_said(row):
+    """The Snapshots row in this report's own words (M304). Its note quotes
+    the row's figure as the row reads here, never a second reading of one
+    figure (D83), or says that it is not measured; and it lists the
+    snapshots and gives nothing else to run. A scan is a day old at most,
+    and one an older engine stored still holds two totals to subtract. A
+    row whose scanner failed keeps its words: they are the error's."""
+    if row["state"] not in ("ok", "needs sudo"):
+        return
+    measured = row["state"] == "ok" and row["reclaimable"] is not None
+    row["note"] = (
+        categories.snapshots_note(row["reclaimable"], row["reading"])
+        if measured
+        else categories.snapshots_note()
+    )
+    cmds = row["commands"]
+    listing = [a for a in cmds["dry_run"] if a == categories.SNAPPER_LIST]
+    row["commands"] = {**cmds, "dry_run": listing}
+
+
+def snapshots_free(groups):
+    """What deleting every snapshot would free, as the Snapshots row has it
+    (M304): {state: measured, bytes, reading}, {state: not measured}, or
+    None where the report has no such row (no snapper here, no scan yet,
+    a scanner that failed)."""
+    rows = [c for g in (groups or {}).values() for c in g if c["id"] == "snapshots"]
+    if not rows or rows[0]["state"] not in ("ok", "needs sudo"):
+        return None
+    row = rows[0]
+    if row["state"] != "ok" or row["reclaimable"] is None:
+        return {"state": "not measured"}
+    return {"state": "measured", "bytes": row["reclaimable"], "reading": row["reading"]}
 
 
 def ledger_readings(led):
@@ -200,6 +235,7 @@ def build(
     free space read as the report is made, or None (M255)."""
     avail = latest["avail"] if latest else None
     gate = levels.BLOCKED_ENTER
+    groups = candidates(scan["categories"], ledger_doc, layout) if scan else None
     doc = {
         "schema": 1,
         "generated_at": now,
@@ -224,9 +260,7 @@ def build(
         "forecast": {"method": METHOD, **forecast_fields(lane)},
         "scan": {
             "measured_at": scan["measured_at"] if scan else None,
-            "candidates": candidates(scan["categories"], ledger_doc, layout)
-            if scan
-            else None,
+            "candidates": groups,
         },
         "cleanups": {
             "entries": [
@@ -238,7 +272,8 @@ def build(
         "ledger": ledger_readings(ledger_doc),
         "measure_helper": helper_doc((scan or {}).get("measure")),
         "measure_first": MEASURE_FIRST,
-        "measure_snapshots": MEASURE_SNAPSHOTS,
+        # the Snapshots row's own figure, never commands to work one out (M304)
+        "snapshots_free": snapshots_free(groups),
         "measure_each_snapshot": EACH_SNAPSHOT,
         "never_touch": never_touch(home, protected),
         "staleness": {
@@ -956,6 +991,29 @@ def unreadable_md(paths, caches):
     return out
 
 
+# under Measure first (M304): the figure quoted, or that there is none
+SNAPSHOTS_MEASURED = (
+    "What deleting every snapshot would free: {figure}, the Snapshots row above. "
+    "Worldpoint measured it: quote it, and never work it out from other figures."
+)
+SNAPSHOTS_UNMEASURED = (
+    f"{categories.SNAPSHOTS_UNMEASURED} Never work it out from other figures."
+)
+
+
+def snapshots_free_md(figure):
+    """What deleting every snapshot would free, under Measure first (M304):
+    the Snapshots row's figure, quoted, or that it is not measured. Never
+    two totals for the reader to subtract. Nothing where the report has no
+    Snapshots row."""
+    if figure is None:
+        return []
+    if figure["state"] != "measured":
+        return [SNAPSHOTS_UNMEASURED, ""]
+    quoted = size(figure["bytes"], figure["reading"])
+    return [SNAPSHOTS_MEASURED.format(figure=quoted), ""]
+
+
 def rules_md(doc):
     s = doc["staleness"]
     nt = doc["never_touch"]
@@ -972,15 +1030,8 @@ def rules_md(doc):
     lines += [f"- {cmd(a)}" for a in doc["measure_first"]]
     lines += [
         "",
-        "What deleting every snapshot would free (about a minute: ask before running):",
-        "",
-        *[f"- {cmd(a)}" for a in doc["measure_snapshots"]],
-        "",
-        (
-            'The answer is the second TOTAL "Disk Usage" minus the first. compsize is '
-            "in Arch's extra repository: if it is missing, ask before "
-            "`sudo pacman -S --needed compsize`, or measure each snapshot alone:"
-        ),
+        *snapshots_free_md(doc["snapshots_free"]),
+        "What deleting one snapshot alone frees:",
         "",
         (
             f"- {cmd(doc['measure_each_snapshot'])} (each snapshot's own bytes: exactly "

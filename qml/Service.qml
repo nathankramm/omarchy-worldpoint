@@ -3,8 +3,8 @@ import QtQuick
 // Side effects of both halves, one service the shell keeps loaded: the Time
 // tracker (TimeService.qml), the Space tick (SpaceService.qml) and the work
 // only both can do, Unused apps (UnusedService.qml). Each owns its own
-// timers, files and processes; this file only hosts them and hands them the
-// shell.
+// timers, files and processes; this file only hosts them and hands Space
+// the shell.
 Item {
     id: root
 
@@ -14,7 +14,7 @@ Item {
     // keepLoaded keeps an old Service running across an update until the shell
     // restarts; bump both together whenever this file, TimeService.qml,
     // SpaceService.qml, Model.js, State.js or SpaceModel.js change.
-    readonly property int serviceVersion: 17
+    readonly property int serviceVersion: 18
     // The halves, for the bar widget.
     readonly property alias time: timeService
     readonly property alias space: spaceService
@@ -22,7 +22,6 @@ Item {
 
     TimeService {
         id: timeService
-        shell: root.shell
     }
 
     SpaceService {

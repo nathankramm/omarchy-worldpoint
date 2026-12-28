@@ -24,6 +24,17 @@ def suite_runs():
     return named("WORLDPOINT_TESTING") is not None
 
 
+class Unnamed(Exception):
+    """Under the test suite, something of the machine was asked for and no
+    test named its stand-in (M306). Not an OSError: the verb refuses
+    (exit 3), it does not say that a disk could not be read."""
+
+    def __init__(self, what, name):
+        super().__init__(
+            f"WORLDPOINT_TESTING=1 and no test named {what} ({name}, M306)"
+        )
+
+
 def real_home():
     """The account's own home: by the password database, never by $HOME,
     which a test sets. WORLDPOINT_TEST_REAL_HOME stands in for it in the

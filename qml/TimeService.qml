@@ -17,8 +17,6 @@ import "../js/State.js" as State
 Item {
     id: root
 
-    // Injected by omarchy-shell.
-    property var shell: null
     // #1: this file's code version. The manifest is keepLoaded, so an update
     // reloads the bar widget but keeps this running Service (and its Model.js
     // and State.js) until the shell restarts; the new widget compares this with
@@ -82,20 +80,15 @@ Item {
     property int resolveGeneration: 0
     property int resolveSpawnGen: 0
     property bool ready: false
-    // Mirrors omarchy's first-party session services (omarchy.lock,
-    // omarchy.idle) so tracking pauses during lock/screensaver without
-    // touching the compositor or spawning helpers on the hot path.
-    // startedAt timestamps only report pause durations in debug logs.
+    // Tracking pauses while either is on ("Session pause" below says where
+    // each is read). startedAt timestamps only report pause durations in
+    // debug logs.
     property bool sessionLocked: false
     property bool screensaverActive: false
     property double lockStartedAt: 0
     property double screensaverStartedAt: 0
     // Debug timing logs for lock/screensaver intervals; off by default.
     property bool debugLogging: false
-    property var lockService: null
-    property var idleService: null
-    // Shell injects the plugin API asynchronously; re-run lookups on change.
-    onShellChanged: root.refreshShellServices()
 
     // ---- State transition helpers ------------------------------------------
     // Spread a State.js patch onto live props so bindings fire.
@@ -1086,27 +1079,10 @@ Item {
     }
 
     // ---- Session pause (lock / screensaver) ----------------------------------
-    // Lock state comes from omarchy.lock at the source instead of polling
-    // loginctl, so lock/unlock needs no extra process spawning. The shell's
-    // service registry fills asynchronously; lookups retry until both
-    // services resolve, transitions are event-driven afterward.
-    function refreshShellServices() {
-        if (!root.shell)
-            return;
-        root.lockService = root.shell.serviceFor("omarchy.lock");
-        root.idleService = root.shell.serviceFor("omarchy.idle");
-        if (root.lockService) {
-            root.setSessionLocked(root.lockService.locked);
-            // Event-driven source wins once reachable; stop the fallback
-            // watcher so it can't fight it or leak a bash loop.
-            sessionStateWatcher.running = false;
-        }
-        if (root.idleService)
-            root.setScreensaverActive(root.idleService.screensaverStartedThisCycle || root.idleService.screensaverWindowCount > 0);
-        if (root.lockService && root.idleService)
-            serviceLookupTimer.stop();
-    }
-
+    // M309: Omarchy hands a plugin no service but its own, so the shell is
+    // never asked for its lock or its idle service. A lock is known from the
+    // bar's word (takeBarLock) and from the watcher (sessionStateWatcher),
+    // the screensaver from its own window (lookForScreensaver).
     function setSessionLocked(locked) {
         locked = locked === true;
         if (locked === root.sessionLocked)
@@ -1193,28 +1169,6 @@ Item {
         root.switchActive();
     }
 
-    // Omarchy scopes a third-party plugin's serviceFor to its own id, so these
-    // lookups never resolve there; 40 tries (10 s) then stop for good, instead
-    // of a 250 ms wakeup for the shell's whole life.
-    property bool serviceLookupDone: false
-
-    Timer {
-        id: serviceLookupTimer
-        interval: 250
-        repeat: true
-        running: root.ready && !root.serviceLookupDone && (!root.lockService || !root.idleService)
-        property int attempts: 0
-        onTriggered: {
-            root.refreshShellServices();
-            attempts++;
-            if (attempts >= 40) {
-                root.serviceLookupDone = true;
-                // once: the timer never runs again after this
-                console.info("worldpoint: omarchy.lock/omarchy.idle services not reachable from a plugin; " + "using the lock watcher (~10s pause accuracy)");
-            }
-        }
-    }
-
     // M270: the shell's bar knows of its own lock by event, and says so
     // only to a bar widget (a Service is handed no lock). The widget hands
     // each change here, so the shell's lock and its end are known at once.
@@ -1229,18 +1183,15 @@ Item {
     // when it arrives later (Model.watcherWord): it stood for a minute.
     property double barWordAt: 0
 
-    // Fallback when sandboxed lookups can't reach lock/idle services: one
-    // persistent watcher that says what it reads every round. Stops
-    // automatically if event-driven lookups ever succeed. The shell's own
-    // lock (isLocked) is the primary signal; when it says unlocked, Omarchy's
-    // omarchy-hyprland-session-locked (exit 0 = locked) catches any other
-    // ext-session-lock (hyprlock, swaylock). It asks once a minute while
-    // it reads unlocked and every 10 s while it reads locked (M270): only
-    // a late unlock costs counted time, the minute its bucket opens late in.
-    // Each round says when it began (M289), by the shell's own clock
-    // variable: no program is started for it.
-    readonly property bool watcherWanted: root.ready && !root.lockService
-    onWatcherWantedChanged: sessionStateWatcher.running = root.watcherWanted
+    // One persistent watcher that says what it reads every round. The
+    // shell's own lock (isLocked) is the primary signal; when it says
+    // unlocked, Omarchy's omarchy-hyprland-session-locked (exit 0 = locked)
+    // catches any other ext-session-lock (hyprlock, swaylock). It asks once
+    // a minute while it reads unlocked and every 10 s while it reads locked
+    // (M270): only a late unlock costs counted time, the minute its bucket
+    // opens late in. Each round says when it began (M289), by the shell's
+    // own clock variable: no program is started for it.
+    onReadyChanged: sessionStateWatcher.running = root.ready
     Process {
         id: sessionStateWatcher
         command: ["bash", "-c", "ppid=$PPID; last=''; while :; do " + "kill -0 $ppid 2>/dev/null || exit 0; " + "began=${EPOCHREALTIME/[.,]/}; cur=$(omarchy-shell lock isLocked 2>/dev/null); " + "if [ \"$cur\" = false ] && omarchy-hyprland-session-locked 2>/dev/null; then cur=true; fi; " + "if [ -n \"$cur\" ]; then printf '%s %s\\n' \"$cur\" \"$began\"; last=\"$cur\"; fi; " + "if [ \"$last\" = true ]; then sleep 10; else sleep 60; fi; done"]
@@ -1254,7 +1205,7 @@ Item {
         // A watcher that ends is started again from its own exit, 5 s on:
         // no timer looks every few seconds whether it is alive.
         onExited: {
-            if (root.watcherWanted)
+            if (root.ready)
                 watcherRestart.start();
         }
     }
@@ -1263,17 +1214,16 @@ Item {
         id: watcherRestart
         interval: 5000
         onTriggered: {
-            if (root.watcherWanted && !sessionStateWatcher.running)
+            if (root.ready && !sessionStateWatcher.running)
                 sessionStateWatcher.running = true;
         }
     }
 
-    // Screensaver fallback is an in-process toplevel scan (no spawning),
-    // made only while the idle service is unreachable. It rides on the
-    // heartbeat (M272: it had a 10-second timer of its own).
+    // The screensaver is looked for among the windows, in-process (no
+    // spawning). The look rides on the heartbeat (M272: it had a 10-second
+    // timer of its own).
     function lookForScreensaver() {
-        if (!root.idleService)
-            root.setScreensaverActive(root.screensaverWindowVisible());
+        root.setScreensaverActive(root.screensaverWindowVisible());
     }
 
     // omarchy launches the screensaver as "org.omarchy.screensaver", so a
@@ -1281,24 +1231,6 @@ Item {
     // The windows are an object model, not a list (M254): Model.js reads it.
     function screensaverWindowVisible() {
         return Model.screensaverUp(ToplevelManager.toplevels);
-    }
-
-    // Event-driven sources, used whenever the sandboxed lookups succeed.
-    Connections {
-        target: root.lockService
-        function onLockedChanged() {
-            root.setSessionLocked(root.lockService.locked);
-        }
-    }
-
-    Connections {
-        target: root.idleService
-        function onScreensaverStartedThisCycleChanged() {
-            root.setScreensaverActive(root.idleService.screensaverStartedThisCycle);
-        }
-        function onScreensaverWindowCountChanged() {
-            root.setScreensaverActive(root.idleService.screensaverWindowCount > 0);
-        }
     }
 
     // Fresh baseline resolves suspends down to ~30s. The tracker's one

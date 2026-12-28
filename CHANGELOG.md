@@ -4,6 +4,20 @@ What changes for the user, newest first: one `## <version>` entry per
 release. The top entry must be `manifest.json`'s `version`, or
 `tools/release.sh` refuses the release.
 
+## 1.0.4 — 2026-12-27
+
+- **The report quotes the snapshots' size and asks nobody to work it
+  out.** Without exact sizes, the report your AI reads listed two
+  measuring commands and said the answer was one total minus the other.
+  1.0.3 took that out of the cleanup rules; the report still said it.
+  Now the Snapshots row and "Measure first" quote the figure Worldpoint
+  measured. Where it is not measured they say so, and that "Turn on
+  exact sizes" on the Ask page measures it.
+- **Worldpoint no longer asks the shell for its lock and screensaver
+  services.** Omarchy gives a plugin only its own, so the two lookups
+  never found anything, and the plugin marketplace flagged them. A lock
+  and the screensaver are noticed as before.
+
 ## 1.0.3 — 2026-12-26
 
 **Fixes from an independent audit of 1.0.2.**

@@ -83,8 +83,8 @@ What an update keeps depends on where you come from:
   "ledger from" and the time of the update. Your disk history, names and
   settings stay.
 
-**Updating to 1.0.3 with exact sizes set up.** The small helper that
-measures them changed, so the Space page says "Exact sizes need an update"
+**Updating from 1.0.2 or older with exact sizes set up.** The small helper
+that measures them changed, so the Space page says "Exact sizes need an update"
 once. Choose **Update** there and give your password; exact sizes pause
 until then, and free space, the levels and the trend go on as before.
 

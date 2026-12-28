@@ -204,11 +204,15 @@ def parse_now(value):
 
 
 def read_statvfs():
-    """{frsize, blocks, bfree, bavail} of "/" (or the test hook's values)."""
+    """{frsize, blocks, bfree, bavail} of "/". Under the test suite of the
+    disk a test names, and with none named it refuses (M306): never the
+    machine's own, which a tick and a scan would read."""
     hook = standins.named("WORLDPOINT_TEST_STATVFS")
     if hook:
         doc = json.loads(hook)
         return {k: int(doc[k]) for k in ("frsize", "blocks", "bfree", "bavail")}
+    if standins.suite_runs():
+        raise standins.Unnamed("the disk to read", "WORLDPOINT_TEST_STATVFS")
     s = os.statvfs("/")
     return {
         "frsize": s.f_frsize,
@@ -219,9 +223,13 @@ def read_statvfs():
 
 
 def boot_id():
+    """Which boot this is. Under the test suite the one a test names, and
+    with none named none, as where the system's cannot be read (M306)."""
     hook = standins.named("WORLDPOINT_TEST_BOOT_ID")
     if hook:
         return hook
+    if standins.suite_runs():
+        return ""
     try:
         with open("/proc/sys/kernel/random/boot_id") as f:
             return f.read().strip()
@@ -1716,6 +1724,11 @@ def main(argv=None):
             card = cmd_rescan(now, settings, settings_notice, loaded, only)
         else:
             card = verb(now, settings, settings_notice, loaded)
+    except standins.Unnamed as e:
+        # a test that named no disk: refused as the real state folder is
+        # (D38), never painted as a disk that could not be read (M306)
+        print(f"refusing to {args.verb}: {e}", file=sys.stderr)
+        return 3
     except (OSError, ValueError) as e:
         text = str(e).splitlines()[0] if str(e) else type(e).__name__
         print(json.dumps(base_card(now, "error", text), ensure_ascii=False))

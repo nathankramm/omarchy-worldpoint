@@ -764,11 +764,11 @@ function watcherWord(line, barWordAt) {
   return parts[0] === "true"
 }
 
-// The screensaver's own window is among the windows: the tracker's sign
-// that the screensaver is up where the shell's idle service is out of a
-// plugin's reach (Omarchy starts it as org.omarchy.screensaver). Read
-// through modelValues (M254): the scan took the model for a list, whose
-// `length` a model does not have, and was never true on a real session.
+// The screensaver's own window is among the windows: the tracker's one
+// sign that the screensaver is up (Omarchy starts it as
+// org.omarchy.screensaver). Read through modelValues (M254): the scan
+// took the model for a list, whose `length` a model does not have, and
+// was never true on a real session.
 function screensaverUp(model) {
   var list = modelValues(model)
   for (var i = 0; i < list.length; i++) {

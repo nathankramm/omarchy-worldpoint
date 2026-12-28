@@ -1027,14 +1027,33 @@ def snapper_layout(ctx):
 
 SNAPPER_LIST = ["sudo", "snapper", "-c", "root", "--csvout", "list", "--columns",
                 "number,cleanup,date"]  # fmt: skip
-# /.snapshots is root-only, so the user's shell cannot expand the glob: root's
-# must. What deleting every snapshot frees, without the helper (D57): the TOTAL
-# "Disk Usage" of the second minus the first. compsize counts each extent once
-# across all its paths, at its on-disk size (docs/machine-facts.md, dev repo).
-SNAPSHOT_COMPSIZE = [
-    ["sudo", "sh", "-c", "compsize -b -x /"],
-    ["sudo", "sh", "-c", "compsize -b -x / /.snapshots/*/snapshot"],
-]
+# What deleting every snapshot would free is the root helper's figure and no
+# one else's (M304): /.snapshots is root-only, and the two totals it comes
+# from are never handed to a reader to subtract. Unmeasured, the row says so
+# and names what measures it.
+SNAPSHOTS_UNMEASURED = (
+    "What deleting every snapshot would free is not measured: Worldpoint measures "
+    'it once exact sizes are on ("Turn on exact sizes" on the card\'s Ask page, '
+    "which asks for the password once)."
+)
+
+
+def snapshots_note(size=None, reading=None):
+    """The Snapshots row's note (M304): the engine's own figure, quoted, or
+    that there is none yet. `reading`: how the row reads where it is shown
+    beside Usage's split (D83); else the size's own."""
+    if size is None:
+        return (
+            "Their space is inside the Used view's remainder. "
+            f"{SNAPSHOTS_UNMEASURED} Deleting a snapshot follows the cleanup "
+            "skill's rule 6."
+        )
+    return (
+        "Rollback points for omarchy update, measured with compsize: deleting "
+        f"them all would free {reading or units.reading(size)} ({size:,} B). "
+        "Omarchy removes old ones itself, and Worldpoint never offers to delete "
+        "one (the cleanup skill's rule 6)."
+    )
 
 
 def snapshots(ctx, measured=None):
@@ -1058,29 +1077,14 @@ def snapshots(ctx, measured=None):
             undo="none: an update can no longer be rolled back to it",
             qualifier=f"{measured['snapshots']} kept for rollback",
             commands={"dry_run": [SNAPPER_LIST], "real": []},
-            note=(
-                "Rollback points for omarchy update, measured with compsize: deleting "
-                "them all would free this much. Omarchy removes old ones itself, and "
-                "Worldpoint never offers to delete one (the cleanup skill's rule 6)."
-            ),
+            note=snapshots_note(size),
         )
     return needs_sudo(
         "snapshots",
         ctx,
         qualifier=f"{limit} kept for rollback" if limit else "",
-        commands={
-            "dry_run": [
-                SNAPPER_LIST,
-                *SNAPSHOT_COMPSIZE,
-            ],
-            "real": [],
-        },
-        note=(
-            "Their space is inside the Used view's remainder. These commands only "
-            "measure (D57): what deleting every snapshot frees is the second compsize "
-            "TOTAL minus the first, about a minute, so ask first. Deleting a snapshot "
-            "follows the cleanup skill's rule 6."
-        ),
+        commands={"dry_run": [SNAPPER_LIST], "real": []},
+        note=snapshots_note(),
     )
 
 

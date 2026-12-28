@@ -192,9 +192,9 @@ Worldpoint gives: the report's Snapshots row, once it is measured. Never
 work it out yourself, and never subtract one total from another (rule 1 of
 the shared rules). If the report has no measured snapshot row, say that it
 is not measured, and that "Turn on exact sizes" on the card's Ask page
-measures it; that asks for the password once. The report's compsize pair is
-the user's to run and read, not yours. For one snapshot alone the user can
-run `sudo sh -c 'btrfs filesystem du -s /.snapshots/*/snapshot'`: each
+measures it; that asks for the password once. The report gives no command
+that measures it, and you run none for it. For one snapshot alone the user
+can run `sudo sh -c 'btrfs filesystem du -s /.snapshots/*/snapshot'`: each
 snapshot's own bytes, exactly what deleting that one alone frees. Never add
 them up into a total: the data the snapshots share with each other is in
 none of them. Snapshots are update rollback points: never offer to delete
