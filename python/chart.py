@@ -151,7 +151,7 @@ FILLS_IN = "the trend fills in as samples arrive"
 
 
 def note_text(lane, points):
-    """The line centred on a chart that cannot draw a trend yet (D51): the
+    """The line under a chart that cannot draw a trend yet (D51, M311): the
     level lines and whatever samples exist stay; this says why there is no
     more. The learning count is the Trend row's, so it is not repeated here.
     "" once the lane has fitted and there are two points to join."""

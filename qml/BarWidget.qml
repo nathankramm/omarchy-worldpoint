@@ -42,7 +42,7 @@ BarWidget {
     // running (keepLoaded) until the shell restarts: tracking runs old code,
     // and an old Model rejects a newer engine's card and keeps showing stale
     // numbers. Say so instead of staying silent.
-    readonly property int expectedServiceVersion: 18
+    readonly property int expectedServiceVersion: 19
     readonly property bool serviceStale: root.service !== null && root.service.serviceVersion !== root.expectedServiceVersion
     // #3: the Service won't write a history.json it can't keep whole.
     readonly property bool historyBlocked: root.timeService !== null && root.timeService.historyReadOnly === true

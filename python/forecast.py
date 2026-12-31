@@ -4,23 +4,24 @@ Both read only real samples (never WORLDPOINT_FAKE_AVAIL's), in time order: a
 sample whose clock went backwards is dropped, as is one from more than an
 hour in the future.
 
-Slow lane: the median of pairwise slopes (Theil–Sen) over the samples since
-the last jump (a step of more than 5 GiB between consecutive samples) and
-within 14 days. It needs 5 days and 96 samples, or 10 days and 40 (a laptop
-awake an hour a day, M265). With more than 63 samples it
-fits 63 evenly spaced ones (index round-half-up(k * (n - 1) / 62), k = 0..62,
-so 1,953 pairs, under the blueprint's 2,000; D19). The range is the 10th and
-90th percentile slopes (linear interpolation, position p * (m - 1)). The
-target is Critical, never zero.
+Slow lane: the median of pairwise slopes (Theil–Sen) over the last 14 days
+with every jump (a step of more than 5 GiB between consecutive samples)
+taken out: the use between the jumps. A jump never starts the fit again, so
+the lane learns only while the history itself is too short (M310). It needs 5
+days and 96 samples, or 10 days and 40 (a laptop awake an hour a day, M265).
+With more than 63 samples it fits 63 evenly spaced ones (index
+round-half-up(k * (n - 1) / 62), k = 0..62, so 1,953 pairs, under the
+blueprint's 2,000; D19). The range is the 10th and 90th percentile slopes
+(linear interpolation, position p * (m - 1)). The target is Critical, never
+zero.
 
 Jumps that keep coming are part of the trend (M194). The same fit is run
 over what the jumps of the last 28 days alone add up to. Where 7 in 10 of
 its pairs of samples have a fall between them, the jumps are a rate of their
-own: the slope is then fitted over the 14 days with every jump taken out,
-not only since the last one, and the jumps' rate is added to it and to both
-ends of its range. One jump, or several close together, never reach 7 in
-10: they are left out, as before, and the lane says a fall was left out
-(`falls_left_out`), so the rate is never shown as the whole of it.
+own, and it is added to the slope and to both ends of its range. One jump,
+or several close together, never reach 7 in 10: they are in no rate, and the
+lane says a fall was left out (`falls_left_out`), so the rate is never shown
+as the whole of it.
 
 Fast lane: the rate over the last hour of contiguous samples (no gap over 30
 minutes, one boot). A check runs every 30 minutes; two checks in a row that
@@ -107,14 +108,6 @@ def jumps(series):
         for a, b in itertools.pairwise(series)
         if abs(b["avail"] - a["avail"]) > JUMP
     ]
-
-
-def since_last_jump(series):
-    start = 0
-    for i in range(1, len(series)):
-        if abs(series[i]["avail"] - series[i - 1]["avail"]) > JUMP:
-            start = i
-    return series[start:]
 
 
 def jumps_alone(window):
@@ -231,12 +224,9 @@ def slow_lane(samples, now, critical_line, series=None):
     if not series:
         return {"state": "no-data", "jumps": []}
     steps, left_out = step_part(series, now)
-    if steps:
-        # the jumps are part of the trend: the fit does not start again at
-        # each, it takes the 14 days with them taken out (M194)
-        window = without_jumps([s for s in series if s["t"] >= now - SLOW_WINDOW])
-    else:
-        window = [s for s in since_last_jump(series) if s["t"] >= now - SLOW_WINDOW]
+    # a trend or a one-off, no jump is in the fit and none starts it again:
+    # what a rhythm of them comes to is `steps`, added below (M194, M310)
+    window = without_jumps([s for s in series if s["t"] >= now - SLOW_WINDOW])
     # the oldest sample: Big changes says "none in 90 days" only once the
     # samples reach that far back (D133)
     out = {"jumps": jumps(series), "first_t": series[0]["t"]}

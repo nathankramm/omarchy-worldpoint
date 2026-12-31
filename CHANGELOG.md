@@ -4,6 +4,23 @@ What changes for the user, newest first: one `## <version>` entry per
 release. The top entry must be `manifest.json`'s `version`, or
 `tools/release.sh` refuses the release.
 
+## 1.0.5 — 2026-12-31
+
+- **A big change no longer hides the trend.** After a snapshot cleanup or
+  a large download (more than 5 GiB at once) the Trend page went back to
+  "ready in 5 days" and counted down again: with one every week or two
+  there was hardly a trend to see. Now one big change is left out and the
+  trend goes on, at the rate free space falls by apart from it. It says
+  "without big changes" beside the rate where a big fall was left out, as
+  before, and waits only while there are too few samples, as on a new
+  install. On a disk where nothing else changed, the hover reads "steady ·
+  without big changes" after a download: "no growth in 14 days" would be
+  wrong.
+- **The Trend chart's note is off the line.** While the trend waits for
+  samples, "the trend fills in as samples arrive" could lie on the
+  free-space line, which ran through the words. It stands under the
+  months now, where nothing is drawn.
+
 ## 1.0.4 — 2026-12-27
 
 - **The report quotes the snapshots' size and asks nobody to work it

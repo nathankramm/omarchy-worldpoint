@@ -63,6 +63,12 @@ def rate_text(lane):
     return f"{units.rate_number(lane['per_day'])} GiB a day"
 
 
+# beside the rate (M194): it holds the big changes that keep coming, or it
+# leaves out a fall the rows under it list. Each reads on from the value
+WITH_STEPS = "with big changes"
+WITHOUT_STEPS = "without big changes"
+
+
 def glance_line(lane):
     """{text, style dim · regular · bold}; the forecast range is inside the
     text (D65)."""
@@ -71,6 +77,10 @@ def glance_line(lane):
         text, style = "no samples yet", "dim"
     elif state == "learning":
         text, style = f"trend {ready_text(lane)}", "dim"
+    elif state == "steady" and lane.get("falls_left_out"):
+        # the fit's days may hold the fall it leaves out: "no growth" in
+        # them would be false (M310)
+        text, style = f"steady · {WITHOUT_STEPS}", "dim"
     elif state == "steady":
         text, style = f"steady · no growth in {fit_days(lane)} days", "dim"
     elif state == "freeing":
@@ -85,12 +95,6 @@ def glance_line(lane):
         text = f"{ARROW_DOWN} {rate_text(lane)} · Critical {days_phrase(lane)}"
         style = "bold"
     return {"text": text, "style": style}
-
-
-# beside the rate (M194): it holds the big changes that keep coming, or it
-# leaves out a fall the rows under it list. Each reads on from the value
-WITH_STEPS = "with big changes"
-WITHOUT_STEPS = "without big changes"
 
 
 def steps_note(lane):

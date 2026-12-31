@@ -41,8 +41,11 @@ Item {
     property int gutter: 0
     // the note size: a label under it is not read (docs/design-system.md)
     readonly property int labelSize: Style.font.caption
-    readonly property real plotH: height - axisH
+    readonly property real plotH: height - axisH - noteH
     readonly property real axisH: Math.ceil(axisMetrics.height) + Style.space(6)
+    // the note's own strip under the months, only while there is one: the
+    // plot gives it up, so the chart keeps its height
+    readonly property real noteH: noteText.text !== "" ? Math.ceil(axisMetrics.height) + Style.space(4) : 0
 
     function px(x) {
         return x * tc.width;
@@ -212,18 +215,17 @@ Item {
         y: last ? tc.py(last.y) - 4.5 : 0
     }
 
-    // No trend yet: one muted line from the engine says why, in the empty
-    // part of the chart, never over drawn samples (D51, D131).
+    // No trend yet: one muted line from the engine says why (D51), under
+    // the months. In the plot no place stays clear: free space may run
+    // anywhere, and the levels and the scale run all across (M311).
     ChartText {
         id: noteText
-        readonly property var place: Model.notePlace(tc.points, width, height, tc.width, tc.plotH, Style.space(8))
+        objectName: "chartNote"
         visible: text !== ""
-        x: place.x
-        y: place.y
-        width: Math.min(implicitWidth, tc.width - Style.space(16))
+        anchors.bottom: parent.bottom
+        width: tc.width
         horizontalAlignment: Text.AlignHCenter
         text: tc.chart ? tc.chart.note_text : ""
-        font.pixelSize: Style.font.caption
         elide: Text.ElideRight
     }
 
@@ -282,6 +284,7 @@ Item {
 
     // The x axis: jump ticks and three month labels
     Rectangle {
+        objectName: "chartAxis"
         y: tc.plotH
         width: tc.width
         height: 1

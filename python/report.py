@@ -33,11 +33,10 @@ GIB = units.GIB
 STALE_MINUTES = 60
 STALE_MOVE = GIB
 METHOD = (
-    "Theil–Sen (median of pairwise slopes) over the samples since the last jump "
-    "of more than 5 GiB, within 14 days; range = 10th–90th percentile slopes. "
-    "Jumps that keep coming (7 in 10 sample pairs of the last 28 days have a "
-    "fall between them) are taken out of those 14 days instead, and their own "
-    "median slope is added to the slope and its range"
+    "Theil–Sen (median of pairwise slopes) over the last 14 days with every jump "
+    "of more than 5 GiB taken out; range = 10th–90th percentile slopes. Where "
+    "jumps keep coming (7 in 10 sample pairs of the last 28 days have a fall "
+    "between them), their own median slope is added to the slope and its range"
 )
 MEASURE_FIRST = [categories.SNAPPER_LIST, ["sudo", "btrfs", "filesystem", "usage", "/"]]
 # Each snapshot's own bytes, exactly what deleting that one alone frees;
