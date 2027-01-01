@@ -14,14 +14,23 @@ Item {
     // The system Python: a mise/pyenv shim on PATH may be older than 3.11.
     readonly property string python: "/usr/bin/python3"
     readonly property string storePath: root.localPath("../python/unused_store.py")
-    readonly property string statePath: Quickshell.env("XDG_STATE_HOME") !== "" ? Quickshell.env("XDG_STATE_HOME") + "/worldpoint/unused.json" : Quickshell.env("HOME") + "/.local/state/worldpoint/unused.json"
+    // The stores' folder, as python/unused_store.py finds it. Quickshell.env
+    // gives null, not "", for a variable that is not set (M314), and a
+    // session need not set XDG_STATE_HOME: never compare one with "".
+    readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/worldpoint"
+    readonly property string statePath: root.stateDir + "/unused.json"
     // Use and space together (python/apps_store.py): each cache folder's app
     // and that app's time, for the one report. Worked out after Unused apps,
     // on the same timers, never on a hover or a click.
     readonly property string appsStorePath: root.localPath("../python/apps_store.py")
+    // Asked for while one runs, it runs once more after that one, which may
+    // have read the kept apps before the Keep that asked (M313).
+    property bool appsAgain: false
     function computeApps() {
-        if (appsProc.running)
+        if (appsProc.running) {
+            root.appsAgain = true;
             return;
+        }
         appsProc.command = ["nice", "-n", "10", root.python, "-I", root.appsStorePath, "compute"];
         appsProc.running = true;
     }
@@ -36,7 +45,7 @@ Item {
     // Use and space together, and a page per app (python/apps_store.py), or
     // null before the first.
     property var apps: null
-    readonly property string appsPath: Quickshell.env("XDG_STATE_HOME") !== "" ? Quickshell.env("XDG_STATE_HOME") + "/worldpoint/apps.json" : Quickshell.env("HOME") + "/.local/state/worldpoint/apps.json"
+    readonly property string appsPath: root.stateDir + "/apps.json"
     // How long after the start the first run waits, and between runs.
     readonly property int firstDelay: 90 * 1000
     readonly property int every: 6 * 3600 * 1000
@@ -52,14 +61,22 @@ Item {
     // A Keep clicked while another is still being stored waits its turn: a
     // second click must not be lost.
     property var waitingKeeps: []
+    // The keys clicked and not yet gone from every page (M313): the card
+    // says so in place of Keep. A key leaves when its Keep failed, or when
+    // the apps' pages have been worked out after the last one stored.
+    property var keeping: []
+    signal keepFailed
     function keep(key) {
         if (typeof key !== "string" || !/^(package|webapp):/.test(key))
             return;
+        if (root.keeping.indexOf(key) < 0)
+            root.keeping = root.keeping.concat([key]);
         if (keepProc.running) {
             if (root.waitingKeeps.indexOf(key) < 0)
                 root.waitingKeeps = root.waitingKeeps.concat([key]);
             return;
         }
+        keepProc.key = key;
         keepProc.command = [root.python, "-I", root.storePath, "keep", key];
         keepProc.running = true;
     }
@@ -93,7 +110,15 @@ Item {
 
     Process {
         id: appsProc
-        onExited: appsFile.reload()
+        onExited: {
+            appsFile.reload();
+            if (root.appsAgain) {
+                root.appsAgain = false;
+                Qt.callLater(root.computeApps);
+            } else if (!keepProc.running && root.waitingKeeps.length === 0) {
+                root.keeping = [];
+            }
+        }
     }
 
     FileView {
@@ -114,8 +139,13 @@ Item {
 
     Process {
         id: keepProc
-        onExited: {
+        property string key: ""
+        onExited: code => {
             storeFile.reload();
+            if (code !== 0) {
+                root.keeping = root.keeping.filter(k => k !== keepProc.key);
+                root.keepFailed();
+            }
             // a kept app's page loses Keep and Remove
             root.computeApps();
             if (root.waitingKeeps.length === 0)

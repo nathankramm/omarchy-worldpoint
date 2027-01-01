@@ -4,6 +4,28 @@ What changes for the user, newest first: one `## <version>` entry per
 release. The top entry must be `manifest.json`'s `version`, or
 `tools/release.sh` refuses the release.
 
+## 1.0.6 — 2026-12-31
+
+- **Rescan answers where you click it.** On the Trend page, Rescan under
+  "The last measurement didn't finish" started a scan, and the page stayed
+  as it was. Now the link gives way at once to the scan's own line,
+  "Scanning… 3:12 of about 8 min", on every page that offers Rescan or
+  Scan now and in the hover. It stays until the scan ends, also when a
+  scan was already running.
+- **Every other click says that it was taken.** A link that opens your AI
+  or another window reads "One moment…" at the card's foot, a change
+  Worldpoint makes itself "Working on it…", ‹ and › "Loading…", and Keep
+  "Keeping…" on its own row. Before, the page stayed as it was until the
+  work was done, and a second click did nothing. A Ledger page that could
+  not be loaded says so, and so does a Keep that failed.
+- **A second change to a setting shows.** Made while the settings page was
+  still being read after the first, it was saved and the page kept the old
+  value.
+- **Unused apps, app pages and Caches by app are back.** Where the session
+  does not set `XDG_STATE_HOME`, as Omarchy's no longer does, the card
+  looked for them in the wrong folder and left them out. The report had
+  them all along.
+
 ## 1.0.5 — 2026-12-31
 
 - **A big change no longer hides the trend.** After a snapshot cleanup or

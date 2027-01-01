@@ -124,6 +124,15 @@ Item {
     // why the agent could not start, in bin/worldpoint's words (M64): the
     // footer's line, in the task link's place
     property string handoffNote: ""
+    // what a click set going and has not ended (M313), in the owner's words:
+    // the footer's line on every page, before anything else there
+    property string busyNote: ""
+    // a page of the Ledger that could not be loaded: Time's own pages say it
+    // at their foot, and the Ledger page has no such line
+    readonly property string failedNote: card.half === "time" && card.ledgerOpen && card.failedPage === card.ledgerTab ? "Couldn't load that page" : ""
+    readonly property string footNote: card.busyNote !== "" ? card.busyNote : card.handoffNote !== "" ? card.handoffNote : card.failedNote
+    // the apps whose Keep was clicked and is still being stored (M313)
+    property var keeping: []
     // Open an app's page, when there is one: the half under it keeps its page,
     // its period and its past pages, so Back lands where the user was.
     function openApp(pageId) {
@@ -187,8 +196,8 @@ Item {
         ]
         half: card.half
         onHalfChosen: half => card.show(half, "")
-        footerLink: card.task !== "" && card.handoffNote === "" ? card.taskWords[card.task] : ""
-        footerText: card.handoffNote
+        footerLink: card.task !== "" && card.footNote === "" ? card.taskWords[card.task] : ""
+        footerText: card.footNote
         onFooterLinkActivated: card.taskRequested(card.task, card.task === "where-did-my-time-go" ? card.timePeriod : "")
 
         TimeCard {
@@ -239,6 +248,7 @@ Item {
             stalled: card.stalled
             exactness: card.exactness
             onActionRequested: (verb, argv) => card.actionRequested(verb, argv)
+            keeping: card.keeping
             onKeepRequested: key => card.keepRequested(key)
         }
 
@@ -299,6 +309,7 @@ Item {
                     card.ledgerTab = choice;
             }
             doc: card.appDoc
+            keeping: card.keeping
             disktree: card.spaceDoc !== null && card.spaceDoc.disktree === true
             // a folder of the app's, in Disktree: the Space half's own action
             onOpenRequested: argv => card.actionRequested("disktree", argv)

@@ -98,6 +98,14 @@ function finished(state, raw) {
   return { state: next, spawn: null }
 }
 
+// The page whose latest request is still out ("" = none): an arrow was
+// clicked and its page has not come yet (M313). A run nobody waits for any
+// more, after a close or a turn back to the current page, is none.
+function waiting(state) {
+  var out = state.queued || state.running
+  return out && out.seq === state.seq ? out.page : ""
+}
+
 // The card closed: back to the current pages; a run still out paints nothing.
 function reset(state) {
   var next = initial()
@@ -134,6 +142,7 @@ if (typeof module !== "undefined" && module && module.exports) {
     acceptPage: acceptPage,
     request: request,
     finished: finished,
+    waiting: waiting,
     reset: reset,
   }
 }

@@ -39,9 +39,9 @@ Item {
     readonly property var trendDoc: live ? doc.trend : null
     readonly property var reclaim: live ? doc.reclaim : null
     readonly property var used: live ? doc.used : null
-    // Service is scanning: the Reclaim and Used views say so above their
-    // last rows, which stay, greyed and not clickable, until the new scan
-    // lands (M103)
+    // Service is scanning: every page a scan can be asked for on says so
+    // (M312). Cleanup's and Usage's last rows stay under that, greyed and
+    // not clickable, until the new scan lands (M103)
     property bool scanning: false
     // The engine's words and when the scan really started; the count, in
     // m:ss against the last scan's length, and how far along it is: the
@@ -49,6 +49,10 @@ Item {
     // card can count seconds (M91, M107).
     readonly property var scanningDoc: live && doc.scanning ? doc.scanning : null
     readonly property real scanFill: Scanning.fill(hc.scanningDoc, hc.nowSec)
+
+    // A warning whose remedy is the scan says it itself, in its link's place
+    // (M312): then the page has no second line for it.
+    readonly property bool warningScans: hc.scanning && Model.warningSaysScan(hc.warnings)
 
     function scanningText(fallback) {
         return Scanning.title(hc.scanningDoc, hc.nowSec, fallback);
@@ -66,6 +70,8 @@ Item {
     readonly property int unusedMax: 6
     readonly property var unusedRows: hc.unused && hc.unused.rows ? hc.unused.rows.slice(0, hc.unusedMax) : []
     signal keepRequested(string key)
+    // the keys whose Keep was clicked and is still being stored (M313)
+    property var keeping: []
     // a page per app (M58): {an Unused apps key: its page's id}
     property var appLinks: null
     signal appRequested(string pageId)
@@ -480,7 +486,7 @@ Item {
     component PageHero: Hero {
         required property var view
         number: view ? view.hero_text : ""
-        emptyText: view ? (hc.scanning ? hc.scanningText(view.running_text) : view.never_text) : ""
+        emptyText: view ? (hc.scanning && !hc.warningScans ? hc.scanningText(view.running_text) : view.never_text) : ""
         unit: view ? view.hero_unit : ""
         caption: view ? view.hero_caption : ""
         rightText: view ? view.when_text : ""
@@ -512,7 +518,7 @@ Item {
     // 3:12 of about 8 min") and under it a thin line that fills toward the
     // last scan's length and stays full once past it. No fill where no scan
     // has been timed or no start is known. Before the first scan the hero
-    // says the line itself.
+    // says the line itself. It is words, never a link (M312).
     component ScanLine: Column {
         id: scanLine
         required property string fallback
@@ -716,6 +722,9 @@ Item {
         id: warn
         required property var warning
         property bool linked: hc.full
+        // a scan is what it asks for, and one runs (M312)
+        readonly property bool scans: hc.scanning && Model.healedByScan(warn.warning)
+        readonly property var links: warn.scans ? warn.warning.links.filter(l => !Model.asksScan(l.verb)) : warn.warning.links
         // a link the page's footer already offers is not repeated (D131)
         property string footerAction: ""
         width: parent ? parent.width : hc.cardWidth
@@ -742,12 +751,12 @@ Item {
             elide: Text.ElideRight
         }
         Row {
-            visible: warn.linked && warn.warning.links.length > 0
+            visible: warn.linked && warn.links.length > 0
             topPadding: Style.space(1)
             spacing: Style.space(14)
 
             Repeater {
-                model: warn.warning.links
+                model: warn.links
 
                 CardLink {
                     required property var modelData
@@ -759,6 +768,11 @@ Item {
                     onActivated: hc.follow(modelData)
                 }
             }
+        }
+        // where the link was: a click on it is answered here, at once
+        ScanLine {
+            visible: warn.scans
+            fallback: hc.reclaim ? hc.reclaim.running_text : ""
         }
     }
 
@@ -982,6 +996,13 @@ Item {
 
             Warnings {}
 
+            // while Service scans, here too (M312): Rescan is asked for on
+            // this page as well
+            ScanLine {
+                visible: hc.scanning && !hc.warningScans
+                fallback: hc.reclaim ? hc.reclaim.running_text : ""
+            }
+
             CardCaption {
                 topPadding: Style.space(5)
                 bottomPadding: Style.space(12)
@@ -1110,7 +1131,7 @@ Item {
         // first scan the hero says "Scanning…", D68, and the block its
         // second line)
         ScanLine {
-            visible: hc.live && hc.scanning
+            visible: hc.live && hc.scanning && !hc.warningScans
             titled: hc.reclaim !== null && hc.reclaim.state === "ok"
             fallback: hc.reclaim ? hc.reclaim.running_text : ""
         }
@@ -1387,8 +1408,11 @@ Item {
                     id: keep
                     anchors.right: parent.right
                     anchors.top: appName.bottom
-                    text: "Keep"
-                    action: true
+                    // clicked, it says so until the row is gone (M313)
+                    readonly property bool busy: hc.keeping.indexOf(unusedApp.modelData.key) >= 0
+                    text: keep.busy ? "Keeping…" : "Keep"
+                    clickable: !keep.busy
+                    action: !keep.busy
                     onActivated: hc.keepRequested(unusedApp.modelData.key)
                 }
             }
@@ -1508,7 +1532,7 @@ Item {
         // while Service scans, in the sub-line's place, above the last rows
         // (before the first scan the hero says "Scanning…", D68)
         ScanLine {
-            visible: hc.live && hc.scanning && hc.used !== null
+            visible: hc.live && hc.scanning && !hc.warningScans && hc.used !== null
             titled: hc.used !== null && hc.used.state === "ok"
             fallback: hc.used ? hc.used.running_text : ""
         }

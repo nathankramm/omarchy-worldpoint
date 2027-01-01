@@ -42,7 +42,7 @@ BarWidget {
     // running (keepLoaded) until the shell restarts: tracking runs old code,
     // and an old Model rejects a newer engine's card and keeps showing stale
     // numbers. Say so instead of staying silent.
-    readonly property int expectedServiceVersion: 19
+    readonly property int expectedServiceVersion: 20
     readonly property bool serviceStale: root.service !== null && root.service.serviceVersion !== root.expectedServiceVersion
     // #3: the Service won't write a history.json it can't keep whole.
     readonly property bool historyBlocked: root.timeService !== null && root.timeService.historyReadOnly === true
@@ -231,6 +231,7 @@ BarWidget {
             noticeDetail: root.noticeLong
             stalled: root.stalled
             nowSec: root.nowSec
+            scanning: root.spaceScanning
             onDetailsRequested: root.openFullView("time", "today")
             // the hover card is never closed inside a click in it (M64): the
             // click card opens over it on the next turn of the event loop
@@ -321,8 +322,10 @@ BarWidget {
             root.spaceService.runArgv(argv);
             return;
         }
-        // Rescan and Scan now keep the card open on "Measuring…"
-        if (verb === "rescan" || verb === "scan") {
+        // Rescan and Scan now keep the card open, and the page they were
+        // clicked on says the scan runs (M312); one that already runs is
+        // the same answer
+        if (SpaceModel.asksScan(verb)) {
             root.spaceService.scan();
             return;
         }
@@ -379,6 +382,10 @@ BarWidget {
 
     property bool agentAsked: false
     readonly property bool handingOff: handoffTimer.running || root.agentAsked
+    // M313: a click that starts something in the background is answered at
+    // once, at the card's foot, until what it started has ended or the card
+    // has closed; a click ignored because of it finds the same line there
+    readonly property string busyNote: root.handingOff ? "One moment…" : maCard.askBusy ? "Working on it…" : Pager.waiting(root.pager) !== "" ? "Loading…" : ""
 
     function handOff(start, needsAgent) {
         if (root.handingOff)
@@ -431,6 +438,7 @@ BarWidget {
     // first. Nothing here removes or clears anything.
     function appAction(verb, arg) {
         if (verb === "keep") {
+            root.handoffNote = "";
             if (root.unusedService)
                 root.unusedService.keep(arg);
             return;
@@ -483,6 +491,7 @@ BarWidget {
             askBusy: askDoProc.running || (root.timeService !== null && root.timeService.lettingGo === true)
             onAskOwnRequested: (what, argument, second) => root.askDo(what, argument, second)
             handoffNote: root.handoffNote
+            busyNote: root.busyNote
             // the line belongs to the place it was asked from
             onTaskChanged: root.handoffNote = ""
             timeFallback: root.fallbackText
@@ -507,10 +516,8 @@ BarWidget {
             }
             // the line belongs to the place it was asked from
             onHalfChanged: root.handoffNote = ""
-            onKeepRequested: key => {
-                if (root.unusedService)
-                    root.unusedService.keep(key);
-            }
+            keeping: root.unusedService && root.unusedService.keeping ? root.unusedService.keeping : []
+            onKeepRequested: key => root.appAction("keep", key)
         }
     }
 
@@ -529,6 +536,8 @@ BarWidget {
     property var pager: Pager.initial()
 
     function requestPage(page, key) {
+        // an earlier click's line would stand before this one's answer (M313)
+        root.handoffNote = "";
         var current = root.card ? root.card[Pager.engineKind(page)] : null;
         var r = Pager.request(root.pager, page, key, current ? current.key : "");
         root.pager = r.state;
@@ -592,9 +601,14 @@ BarWidget {
     property bool askFailed: false
     readonly property string askFallbackText: root.askFailed ? "Ask isn't available right now" : "Ask is starting"
 
+    // Asked for while a read is out, it is read once more after that one,
+    // which may have begun before the change it is to show (M313).
+    property bool askAgain: false
     function loadAsk() {
-        if (askProc.running)
+        if (askProc.running) {
+            root.askAgain = true;
             return;
+        }
         askProc.command = root.answerShell.concat([root.reportScript, "ask-page"]);
         askProc.running = true;
     }
@@ -648,6 +662,17 @@ BarWidget {
         }
     }
 
+    // a Keep that could not be stored: its row offers it again, and the foot
+    // says why the click changed nothing (M313)
+    Connections {
+        target: root.unusedService
+        ignoreUnknownSignals: true
+        function onKeepFailed() {
+            if (fullPopup.open)
+                root.handoffNote = "That could not be done.";
+        }
+    }
+
     function askDone(text) {
         const line = text.trim().split("\n").pop();
         root.handoffNote = line !== "" ? line : "That could not be done.";
@@ -669,7 +694,13 @@ BarWidget {
             id: askOut
         }
         // QProcess::ExitStatus never loads into lint; the handler takes no args.
-        onExited: root.askLoaded(askOut.text)
+        onExited: {
+            root.askLoaded(askOut.text);
+            if (!root.askAgain)
+                return;
+            root.askAgain = false;
+            Qt.callLater(root.loadAsk);
+        }
     }
 
     IpcHandler {

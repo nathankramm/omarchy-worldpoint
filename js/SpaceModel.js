@@ -90,6 +90,39 @@ function isAction(verb) {
   return ACTION_VERBS.indexOf(verb) >= 0
 }
 
+// A link that asks for a scan (M312), by the engine's verb. While a scan
+// runs no page offers one: the scan's own line stands in its place.
+var SCAN_VERBS = ["scan", "rescan"]
+function asksScan(verb) {
+  return SCAN_VERBS.indexOf(verb) >= 0
+}
+
+// Whether a scan is a warning's remedy: one of its links asks for one. While
+// a scan runs that warning says so where the link was.
+function healedByScan(warning) {
+  var links = warning && warning.links ? warning.links : []
+  for (var i = 0; i < links.length; i++)
+    if (asksScan(links[i].verb)) return true
+  return false
+}
+
+// Whether a page's warnings say the running scan themselves: the page then
+// has no second line for it.
+function warningSaysScan(warnings) {
+  for (var i = 0; warnings && i < warnings.length; i++)
+    if (healedByScan(warnings[i])) return true
+  return false
+}
+
+// Whether the hover's note gives way to the scan going on: the warning it
+// would quote is one a scan is the remedy of, or the engine's own word that
+// one runs. A graver warning's fact stays, and so does a stall's.
+function noteIsScan(doc, stalled, scanning) {
+  if (!scanning || stalled || !doc || doc.state !== "ok") return false
+  var first = doc.warnings && doc.warnings.length ? doc.warnings[0] : null
+  return first !== null && (first.id === "measuring" || healedByScan(first))
+}
+
 // A folder's link is a command read from a stored file (M218). The card
 // runs it only as Disktree's own on one absolute path: those two words and
 // no third, whatever the file holds.
@@ -212,6 +245,10 @@ if (typeof module !== "undefined" && module.exports) {
     isAction: isAction,
     ACTION_VERBS: ACTION_VERBS,
     opensDisktree: opensDisktree,
+    asksScan: asksScan,
+    healedByScan: healedByScan,
+    warningSaysScan: warningSaysScan,
+    noteIsScan: noteIsScan,
     diskNoteUrgent: diskNoteUrgent,
     diskShown: diskShown,
     entryPage: entryPage,

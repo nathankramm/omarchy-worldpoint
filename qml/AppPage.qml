@@ -18,6 +18,8 @@ Item {
     property var doc: null
     signal backRequested
     signal actionRequested(string verb, string arg)
+    // the keys whose Keep was clicked and is still being stored (M313)
+    property var keeping: []
     // whether Disktree is installed, by the Space engine: a folder's path
     // is a link into it only then (run 7f, 24C)
     property bool disktree: false
@@ -152,14 +154,18 @@ Item {
                 model: page.actions
 
                 CardLink {
+                    id: act
                     required property var modelData
+                    // a Keep still being stored says so in its place (M313)
+                    readonly property bool busy: act.modelData.verb === "keep" && page.keeping.indexOf(act.modelData.arg) >= 0
                     cardStyle: page.cardStyle
-                    text: modelData.text
+                    text: act.busy ? "Keeping…" : act.modelData.text
+                    clickable: !act.busy
                     // Keep is done here; the two others open the AI
-                    action: modelData.verb === "keep"
-                    restColour: page.cardStyle.accentText
+                    action: act.modelData.verb === "keep" && !act.busy
+                    restColour: act.busy ? page.cardStyle.muted : page.cardStyle.accentText
                     hoverColour: Qt.lighter(Commons.Color.accent, 1.08)
-                    onActivated: page.actionRequested(modelData.verb, modelData.arg)
+                    onActivated: page.actionRequested(act.modelData.verb, act.modelData.arg)
                 }
             }
         }

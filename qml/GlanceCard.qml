@@ -23,6 +23,8 @@ Item {
     // the Space half's stall flag and the owner's clock, for the disk line
     property bool stalled: false
     property real nowSec: 0
+    // the Service is scanning (M312)
+    property bool scanning: false
     signal detailsRequested
     signal spaceRequested
 
@@ -62,6 +64,7 @@ Item {
             doc: glance.spaceDoc
             stalled: glance.stalled
             nowSec: glance.nowSec
+            scanning: glance.scanning
             onSpaceRequested: glance.spaceRequested()
         }
     }
